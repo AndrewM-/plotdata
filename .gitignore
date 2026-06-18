@@ -1,0 +1,25 @@
+/graphify-out/
+
+# Scratch data kept out of the repo
+/ignore/
+
+# Android signing — never commit keystores or their passwords
+*.jks
+*.keystore
+key.properties
+
+# Repo-root design/dev docs — not part of the public source snapshot
+/docs/
+
+# Species data — not redistributable (keep only the synthetic test fixture)
+*.csv
+qry_NSW_Plants.txt
+!plotdata/test/data/darwin_core_sample.csv
+
+# Working documents, scratch databases, generated artefacts
+*.odt
+.~lock.*#
+*.scdb
+assets/IconKitchen-Output.zip
+session_*_transcript.md
+/Screenshot_*.png

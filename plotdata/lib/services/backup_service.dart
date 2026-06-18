@@ -1,0 +1,422 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive_io.dart';
+import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../models/custom_field_def.dart';
+import '../repositories/database_helper.dart';
+import '../repositories/metadata_repository.dart';
+import 'app_info.dart';
+
+class BackupStats {
+  final int projectCount;
+  final int siteCount;
+  final int recordCount;
+  final int photoCount;
+  final int estimatedBytes;
+
+  const BackupStats({
+    required this.projectCount,
+    required this.siteCount,
+    required this.recordCount,
+    required this.photoCount,
+    required this.estimatedBytes,
+  });
+}
+
+class BackupService {
+  BackupService._();
+  static final BackupService instance = BackupService._();
+
+  static const int largeSizeWarningBytes = 25 * 1024 * 1024;
+
+  Future<BackupStats> computeStats() async {
+    final db = await DatabaseHelper.instance.database;
+
+    int oneCount(List<Map<String, dynamic>> rows) =>
+        (rows.first['cnt'] as int?) ?? 0;
+
+    final projectCount = oneCount(await db.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM sc_projects WHERE deleted_at IS NULL'));
+    final siteCount = oneCount(await db.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM sc_plots WHERE deleted_at IS NULL'));
+    final recordCount = oneCount(await db.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM sc_plant_records WHERE deleted_at IS NULL'));
+    final recPhotos = oneCount(await db.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM sc_record_photos WHERE deleted_at IS NULL'));
+    final sitePhotos = oneCount(await db.rawQuery(
+        'SELECT COUNT(*) AS cnt FROM sc_plot_photos WHERE deleted_at IS NULL'));
+    final photoCount = recPhotos + sitePhotos;
+
+    // Estimate: sum actual file sizes of all photos (including soft-deleted)
+    // plus ~512 bytes per DB row for the JSON overhead.
+    int photoBytes = 0;
+    final allPaths = [
+      ...(await db.query('sc_record_photos', columns: ['file_path']))
+          .map((r) => r['file_path'] as String),
+      ...(await db.query('sc_plot_photos', columns: ['file_path']))
+          .map((r) => r['file_path'] as String),
+    ];
+    for (final path in allPaths) {
+      try {
+        photoBytes += await File(path).length();
+      } catch (_) {}
+    }
+    final estimatedBytes =
+        photoBytes + (projectCount + siteCount + recordCount) * 512;
+
+    return BackupStats(
+      projectCount: projectCount,
+      siteCount: siteCount,
+      recordCount: recordCount,
+      photoCount: photoCount,
+      estimatedBytes: estimatedBytes,
+    );
+  }
+
+  Future<String> createBackupZip({bool isFinal = false}) async {
+    final tempDir = await getTemporaryDirectory();
+
+    // Remove any previous backup ZIPs (all known prefixes).
+    for (final f in tempDir.listSync().whereType<File>()) {
+      final name = p.basename(f.path);
+      if (name.endsWith('.zip') &&
+          (name.startsWith('progress_') ||
+              name.startsWith('final_') ||
+              name.startsWith('plotdata_backup_'))) {
+        await f.delete();
+      }
+    }
+
+    final db = await DatabaseHelper.instance.database;
+
+    // Full archive — no deleted_at filter on any table.
+    final projects = await db.query('sc_projects', orderBy: 'id ASC');
+    final plots = await db.query('sc_plots', orderBy: 'id ASC');
+    final records = await db.query('sc_plant_records', orderBy: 'id ASC');
+    final recordPhotos = await db.query('sc_record_photos', orderBy: 'id ASC');
+    final plotPhotos = await db.query('sc_plot_photos', orderBy: 'id ASC');
+
+    // Index by parent id for O(n) nesting instead of O(n²) queries.
+    final plotsByProject = <int, List<Map<String, dynamic>>>{};
+    for (final row in plots) {
+      (plotsByProject[row['project_id'] as int] ??= []).add(row);
+    }
+    final recordsByPlot = <int, List<Map<String, dynamic>>>{};
+    for (final row in records) {
+      (recordsByPlot[row['plot_id'] as int] ??= []).add(row);
+    }
+    final recPhotosByRecord = <int, List<Map<String, dynamic>>>{};
+    for (final row in recordPhotos) {
+      (recPhotosByRecord[row['record_id'] as int] ??= []).add(row);
+    }
+    final plotPhotosByPlot = <int, List<Map<String, dynamic>>>{};
+    for (final row in plotPhotos) {
+      (plotPhotosByPlot[row['plot_id'] as int] ??= []).add(row);
+    }
+
+    // Field-set definitions, grouped by field set id, so the species report
+    // can render a column per field with its proper label.
+    final fieldDefRows = await db.query('sc_custom_field_defs',
+        where: 'deleted_at IS NULL', orderBy: 'display_order ASC');
+    final defsByFieldSet = <int, List<CustomFieldDef>>{};
+    for (final row in fieldDefRows) {
+      final fieldSetId = row['field_set_id'] as int?;
+      if (fieldSetId == null) continue;
+      (defsByFieldSet[fieldSetId] ??= []).add(CustomFieldDef.fromMap(row));
+    }
+
+    final dbSchemaVersion =
+        await MetadataRepository.instance.getMetadataValue('schema_version') ??
+            '7';
+    final sourcePath = DatabaseHelper.instance.openPath;
+    final sourceFile = sourcePath != null ? p.basename(sourcePath) : '';
+    final exportedAt = DateTime.now().toUtc().toIso8601String();
+
+    final doc = <String, dynamic>{
+      'export_format': 'plotdata-backup',
+      'schema_version': 1,
+      'exported_at': exportedAt,
+      'exported_by': 'PlotData ${await AppInfo.instance.version}',
+      'db_schema_version': int.tryParse(dbSchemaVersion) ?? 8,
+      'source_file': sourceFile,
+      'projects': projects.map((proj) {
+        final projectId = proj['id'] as int;
+        return <String, dynamic>{
+          'id': proj['id'],
+          'project_name': proj['project_name'],
+          'plot_source_system': proj['plot_source_system'],
+          'plot_source_filename': proj['plot_source_filename'],
+          'plot_source_created': proj['plot_source_created'],
+          'notes': proj['notes'],
+          'created_at': proj['created_at'],
+          'deleted_at': proj['deleted_at'],
+          'sites': (plotsByProject[projectId] ?? []).map((plot) {
+            final plotId = plot['id'] as int;
+            return <String, dynamic>{
+              'id': plot['id'],
+              'site_number': plot['site_number'],
+              'surveyor': plot['surveyor'],
+              'survey_date': plot['survey_date'],
+              'notes': plot['notes'],
+              'created_at': plot['created_at'],
+              'deleted_at': plot['deleted_at'],
+              'latitude': _round6(plot['latitude'] as num?),
+              'longitude': _round6(plot['longitude'] as num?),
+              'photos': (plotPhotosByPlot[plotId] ?? [])
+                  .map((ph) => <String, dynamic>{
+                        'id': ph['id'],
+                        'zip_path': 'photos/sites/${p.basename(ph['file_path'] as String)}',
+                        'created_at': ph['created_at'],
+                        'deleted_at': ph['deleted_at'],
+                        'latitude': ph['latitude'],
+                        'longitude': ph['longitude'],
+                      })
+                  .toList(),
+              'plant_records': (recordsByPlot[plotId] ?? []).map((rec) {
+                final recordId = rec['id'] as int;
+                return <String, dynamic>{
+                  'id': rec['id'],
+                  'genus': rec['genus'],
+                  'species_epithet': rec['species_epithet'],
+                  'full_name': rec['full_name'],
+                  'custom_values_json': rec['custom_values_json'],
+                  'notes': rec['notes'],
+                  'name_confidence': rec['name_confidence'],
+                  'specimen_collected': (rec['specimen_collected'] as int?) == 1,
+                  'created_at': rec['created_at'],
+                  'deleted_at': rec['deleted_at'],
+                  'photos': (recPhotosByRecord[recordId] ?? [])
+                      .map((ph) => <String, dynamic>{
+                            'id': ph['id'],
+                            'zip_path': 'photos/records/${p.basename(ph['file_path'] as String)}',
+                            'created_at': ph['created_at'],
+                            'deleted_at': ph['deleted_at'],
+                            'latitude': ph['latitude'],
+                            'longitude': ph['longitude'],
+                          })
+                      .toList(),
+                };
+              }).toList(),
+            };
+          }).toList(),
+        };
+      }).toList(),
+    };
+
+    final jsonString = const JsonEncoder.withIndent('  ').convert(doc);
+
+    final now = DateTime.now();
+    final stamp = DateFormat('yyyyMMdd_HHmm').format(now);
+    final prefix = isFinal ? 'final' : 'progress';
+    final zipPath = p.join(tempDir.path, '${prefix}_$stamp.zip');
+    final tempJson =
+        File(p.join(tempDir.path, '_plotdata_export_tmp.json'));
+    await tempJson.writeAsString(jsonString);
+
+    // Final exports also carry a CSS-free, image-free HTML species report for
+    // import into a word processor (save as .docx/.odt).
+    File? tempHtml;
+    if (isFinal) {
+      final html = buildSpeciesReportHtml(
+        projects: projects,
+        plotsByProject: plotsByProject,
+        recordsByPlot: recordsByPlot,
+        defsByFieldSet: defsByFieldSet,
+        exportedAt: now,
+      );
+      tempHtml =
+          File(p.join(tempDir.path, '_plotdata_species_report_tmp.html'));
+      await tempHtml.writeAsString(html);
+    }
+
+    final encoder = ZipFileEncoder();
+    encoder.create(zipPath);
+    try {
+      await encoder.addFile(tempJson, 'backup.json');
+      if (tempHtml != null) {
+        await encoder.addFile(tempHtml, 'species_report.html');
+      }
+      for (final ph in recordPhotos) {
+        final filePath = ph['file_path'] as String;
+        final f = File(filePath);
+        if (await f.exists()) {
+          await encoder.addFile(f, 'photos/records/${p.basename(filePath)}');
+        }
+      }
+      for (final ph in plotPhotos) {
+        final filePath = ph['file_path'] as String;
+        final f = File(filePath);
+        if (await f.exists()) {
+          await encoder.addFile(f, 'photos/sites/${p.basename(filePath)}');
+        }
+      }
+    } finally {
+      encoder.close();
+      try { await tempJson.delete(); } catch (_) {}
+      if (tempHtml != null) {
+        try { await tempHtml.delete(); } catch (_) {}
+      }
+    }
+
+    return zipPath;
+  }
+
+  /// Builds a CSS-free, image-free HTML species report for import into a word
+  /// processor (paste/open, then save as .docx/.odt). Layout: each project is
+  /// an `<h1>`, each of its sites an `<h2>` with a surveyor/date line, and one
+  /// bordered table per site whose columns are the scientific name, the
+  /// project's field-set fields (in display order), and the record notes. Rows
+  /// are alphabetical by scientific name. Only live (non-deleted)
+  /// projects/sites/records appear. Uses plain HTML tags only — no CSS, no
+  /// images — because word processors ignore CSS on import.
+  static String buildSpeciesReportHtml({
+    required List<Map<String, dynamic>> projects,
+    required Map<int, List<Map<String, dynamic>>> plotsByProject,
+    required Map<int, List<Map<String, dynamic>>> recordsByPlot,
+    required Map<int, List<CustomFieldDef>> defsByFieldSet,
+    required DateTime exportedAt,
+  }) {
+    final dateLabel = DateFormat('yyyy-MM-dd').format(exportedAt);
+    final b = StringBuffer()
+      ..writeln('<!DOCTYPE html>')
+      ..writeln('<html>')
+      ..writeln('<head>')
+      ..writeln('<meta charset="utf-8">')
+      ..writeln('<title>PlotData species report $dateLabel</title>')
+      ..writeln('</head>')
+      ..writeln('<body>')
+      ..writeln('<p>Exported $dateLabel</p>');
+
+    final liveProjects =
+        projects.where((proj) => proj['deleted_at'] == null).toList();
+    for (final proj in liveProjects) {
+      final projectId = proj['id'] as int;
+      b.writeln(
+          '<h1>${_escapeHtml(proj['project_name'] as String? ?? '')}</h1>');
+
+      final fieldSetId = proj['field_set_id'] as int?;
+      final defs = fieldSetId == null
+          ? const <CustomFieldDef>[]
+          : (defsByFieldSet[fieldSetId] ?? const <CustomFieldDef>[]);
+
+      final sites = (plotsByProject[projectId] ?? const [])
+          .where((s) => s['deleted_at'] == null)
+          .toList()
+        ..sort((a, c) => (a['site_number'] as String? ?? '')
+            .toLowerCase()
+            .compareTo((c['site_number'] as String? ?? '').toLowerCase()));
+
+      for (final site in sites) {
+        final plotId = site['id'] as int;
+        b.writeln(
+            '<h2>Site ${_escapeHtml(site['site_number'] as String? ?? '')}</h2>');
+
+        final meta = <String>[];
+        final surveyor = (site['surveyor'] as String?)?.trim() ?? '';
+        final surveyDate = (site['survey_date'] as String?)?.trim() ?? '';
+        if (surveyor.isNotEmpty) {
+          meta.add('Surveyor: ${_escapeHtml(surveyor)}');
+        }
+        if (surveyDate.isNotEmpty) {
+          meta.add('Survey date: ${_escapeHtml(surveyDate)}');
+        }
+        final coords = _formatCoordinates(
+            site['latitude'] as num?, site['longitude'] as num?);
+        if (coords != null) meta.add('Lat/long: $coords');
+        if (meta.isNotEmpty) b.writeln('<p>${meta.join(' &middot; ')}</p>');
+
+        final records = (recordsByPlot[plotId] ?? const [])
+            .where((r) => r['deleted_at'] == null)
+            .toList()
+          ..sort((a, c) => (a['full_name'] as String? ?? '')
+              .toLowerCase()
+              .compareTo((c['full_name'] as String? ?? '').toLowerCase()));
+
+        if (records.isEmpty) {
+          b.writeln('<p>(No records)</p>');
+          continue;
+        }
+
+        b.writeln('<table border="1">');
+        b.write('<tr><th>Scientific name</th>');
+        for (final d in defs) {
+          b.write('<th>${_escapeHtml(d.fieldLabel)}</th>');
+        }
+        b.writeln('<th>Notes</th></tr>');
+
+        for (final rec in records) {
+          final values =
+              _parseCustomValues(rec['custom_values_json'] as String?);
+          b.write('<tr>');
+          b.write(
+              '<td><i>${_escapeHtml(rec['full_name'] as String? ?? '')}</i></td>');
+          for (final d in defs) {
+            b.write('<td>${_escapeHtml(values[d.fieldName] ?? '')}</td>');
+          }
+          b.write('<td>${_escapeHtml((rec['notes'] as String?) ?? '')}</td>');
+          b.writeln('</tr>');
+        }
+        b.writeln('</table>');
+      }
+    }
+
+    b
+      ..writeln('</body>')
+      ..writeln('</html>');
+    return b.toString();
+  }
+
+  static String _escapeHtml(String s) => s
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+
+  /// Rounds a coordinate to 6 decimal places (~0.1 m) on export, trimming
+  /// trailing zeros so decimal-degree values stay short. Null passes through.
+  static double? _round6(num? v) =>
+      v == null ? null : (v * 1000000).round() / 1000000;
+
+  /// Formats a lat/long pair as "lat, long" in trimmed 6-dp decimal degrees,
+  /// or null if either value is missing.
+  static String? _formatCoordinates(num? lat, num? lng) {
+    final rlat = _round6(lat);
+    final rlng = _round6(lng);
+    if (rlat == null || rlng == null) return null;
+    return '$rlat, $rlng';
+  }
+
+  static Map<String, String> _parseCustomValues(String? json) {
+    if (json == null || json.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(json);
+      if (decoded is Map) {
+        return decoded
+            .map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  Future<void> shareBackupViaEmail(String zipPath, {bool isFinal = false}) async {
+    // Extract date from filename regardless of prefix (e.g. progress_20260609_1030).
+    final name = p.basenameWithoutExtension(zipPath);
+    final match = RegExp(r'(\d{4})(\d{2})(\d{2})_\d{4}').firstMatch(name);
+    final dateLabel = match != null
+        ? '${match.group(1)}-${match.group(2)}-${match.group(3)}'
+        : DateTime.now().toIso8601String().substring(0, 10);
+
+    final subject = isFinal
+        ? 'PlotData Final Export $dateLabel'
+        : 'PlotData Backup $dateLabel';
+
+    await Share.shareXFiles(
+      [XFile(zipPath, mimeType: 'application/zip')],
+      subject: subject,
+    );
+  }
+}

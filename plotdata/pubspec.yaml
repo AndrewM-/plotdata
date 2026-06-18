@@ -1,0 +1,46 @@
+name: plotdata
+description: "SMASH Companion Mobile — Plant Plot Manager"
+publish_to: 'none'
+
+version: 0.2.10+35
+
+environment:
+  sdk: ^3.12.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+  sqflite: ^2.4.2
+  flutter_riverpod: ^2.6.1
+  riverpod: ^2.6.1
+  go_router: ^15.1.2
+  file_picker: 11.0.2
+  flutter_local_notifications: ^18.0.1
+  shared_preferences: ^2.5.3
+  path_provider: ^2.1.5
+  path: ^1.9.0
+  intl: ^0.20.2
+  dropdown_search: ^6.0.1
+  screen_brightness: ^0.2.2+1
+  permission_handler: ^11.3.1
+  image_picker: ^1.1.2
+  image: ^4.8.0
+  share_plus: ^10.1.4
+  archive: ^4.0.4
+  geolocator: ^13.0.0
+  package_info_plus: ^8.3.0
+  flutter_markdown_plus: ^1.0.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.3.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/docs/
+    - assets/docs/images/

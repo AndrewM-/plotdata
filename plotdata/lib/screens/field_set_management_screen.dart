@@ -1,0 +1,613 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import '../models/custom_field_def.dart';
+import '../models/field_set.dart';
+import '../repositories/database_helper.dart';
+import '../repositories/field_set_repository.dart';
+import '../screen_accents.dart';
+import '../services/crash_log_service.dart';
+import '../services/field_set_lookup_service.dart';
+
+/// Device folder where reusable field-set lookup JSON files live.
+const _lookupsDir = '/storage/emulated/0/plotdata/lookups';
+
+/// User choice when an imported set's name clashes with a live set.
+enum _ClashAction { replace, rename, cancel }
+
+// ── Field set list ────────────────────────────────────────────────────────────
+
+class FieldSetManagementScreen extends StatefulWidget {
+  const FieldSetManagementScreen({super.key});
+
+  @override
+  State<FieldSetManagementScreen> createState() =>
+      _FieldSetManagementScreenState();
+}
+
+class _FieldSetManagementScreenState extends State<FieldSetManagementScreen> {
+  List<FieldSet> _sets = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final sets = await FieldSetRepository.instance.getFieldSets();
+      if (mounted) setState(() { _sets = sets; _loading = false; });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _createSet() async {
+    final name = await _nameDialog(context, title: 'New field set');
+    if (name == null || name.isEmpty) return;
+    try {
+      await FieldSetRepository.instance.createFieldSet(name);
+      _load();
+    } on DatabaseWriteException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _renameSet(FieldSet set) async {
+    final name = await _nameDialog(context, title: 'Rename', initial: set.name);
+    if (name == null || name.isEmpty || name == set.name) return;
+    try {
+      await FieldSetRepository.instance.renameFieldSet(set.id!, name);
+      _load();
+    } on DatabaseWriteException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _deleteSet(FieldSet set) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete field set?'),
+        content: Text(
+          '"${set.name}" will be removed. Projects using this set will have no '
+          'custom fields until reassigned. The data is not permanently deleted.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await FieldSetRepository.instance.deleteFieldSet(set.id!);
+      _load();
+    }
+  }
+
+  /// Imports a field set from a lookup JSON file under [_lookupsDir]. On a
+  /// name clash with a *live* set, offers Replace-in-place (reuses the set id so
+  /// assigned projects stay linked) or Rename (creates a separate new set).
+  Future<void> _importJson() async {
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.pickFiles(type: FileType.any);
+    } catch (e) {
+      _snack('Could not open file picker: $e');
+      return;
+    }
+    if (result == null || result.files.isEmpty) return;
+    final path = result.files.single.path;
+    if (path == null) return;
+
+    String content;
+    try {
+      final bytes = await File(path).readAsBytes();
+      // UTF-8 first; fall back to Latin-1 for Windows-1252 / ISO-8859-1.
+      try {
+        content = utf8.decode(bytes);
+      } catch (_) {
+        content = latin1.decode(bytes);
+      }
+    } catch (e) {
+      _snack('Could not read file: $e');
+      return;
+    }
+
+    final ParsedFieldSet parsed;
+    try {
+      parsed = FieldSetLookupService.parseFieldSetJson(content);
+    } on FormatException catch (e) {
+      _snack('Invalid lookup file: ${e.message}');
+      return;
+    } catch (e, st) {
+      await CrashLogService.instance.logError('_importJson parse', e, st);
+      _snack('Invalid lookup file: $e');
+      return;
+    }
+
+    // Clash against live sets only — v11's partial unique index permits reusing
+    // a soft-deleted name.
+    final existing = _sets.where(
+        (s) => s.name.toLowerCase() == parsed.name.toLowerCase());
+    try {
+      if (existing.isNotEmpty) {
+        if (!mounted) return;
+        final action = await _clashDialog(parsed.name);
+        if (action == _ClashAction.cancel || action == null) return;
+        if (action == _ClashAction.replace) {
+          await FieldSetRepository.instance
+              .replaceFieldSetDefs(existing.first.id!, parsed.fields);
+        } else {
+          if (!mounted) return;
+          final newName = await _nameDialog(context,
+              title: 'New name for imported set', initial: '${parsed.name} 2');
+          if (newName == null || newName.isEmpty) return;
+          await _createSetFromParsed(newName, parsed.fields);
+        }
+      } else {
+        await _createSetFromParsed(parsed.name, parsed.fields);
+      }
+    } on DatabaseWriteException catch (e) {
+      _snack(e.toString());
+      return;
+    }
+    _load();
+    _snack('Imported "${parsed.name}" (${parsed.fields.length} fields)');
+  }
+
+  Future<void> _createSetFromParsed(
+      String name, List<ParsedFieldDef> fields) async {
+    final setId = await FieldSetRepository.instance.createFieldSet(name);
+    for (var i = 0; i < fields.length; i++) {
+      final f = fields[i];
+      await FieldSetRepository.instance.addFieldDef(
+        fieldSetId: setId,
+        fieldName: f.fieldName,
+        fieldLabel: f.label,
+        fieldType: f.type,
+        comboItems: f.items,
+        isMandatory: f.mandatory,
+        displayOrder: i,
+      );
+    }
+  }
+
+  Future<_ClashAction?> _clashDialog(String name) => showDialog<_ClashAction>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Field set already exists'),
+          content: Text(
+            'A field set named "$name" already exists. Replace its fields '
+            '(projects using it keep their assignment), or import as a new set '
+            'under a different name?',
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, _ClashAction.cancel),
+                child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, _ClashAction.rename),
+                child: const Text('Rename')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, _ClashAction.replace),
+                child: const Text('Replace')),
+          ],
+        ),
+      );
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kScaffoldCream,
+      appBar: AppBar(
+        backgroundColor: kProjectsAccent,
+        foregroundColor: Colors.white,
+        title: const Text('Field Sets'),
+        leading: BackButton(onPressed: () => context.pop()),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.file_download),
+            tooltip: 'Import from JSON',
+            onPressed: _importJson,
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _createSet,
+        tooltip: 'New field set',
+        backgroundColor: kProjectsAccent,
+        foregroundColor: Colors.white,
+        child: const Icon(Icons.add),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _sets.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No field sets yet.\nTap + to create one.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: _sets.length,
+                  itemBuilder: (context, i) {
+                    final set = _sets[i];
+                    return ListTile(
+                      title: Text(set.name),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        await context.push('/field-sets/${set.id}');
+                        _load();
+                      },
+                      onLongPress: () => _showSetMenu(set),
+                    );
+                  },
+                ),
+    );
+  }
+
+  void _showSetMenu(FieldSet set) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit),
+              title: const Text('Rename'),
+              onTap: () { Navigator.of(ctx).pop(); _renameSet(set); },
+            ),
+            ListTile(
+              leading: const Icon(Icons.file_upload),
+              title: const Text('Export to JSON'),
+              onTap: () { Navigator.of(ctx).pop(); _exportSet(set); },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Delete'),
+              onTap: () { Navigator.of(ctx).pop(); _deleteSet(set); },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Writes a set's defs as lookup JSON to [_lookupsDir] so it can be reused in
+  /// another `.scdb`.
+  Future<void> _exportSet(FieldSet set) async {
+    try {
+      final defs =
+          await FieldSetRepository.instance.getDefsForFieldSet(set.id!);
+      final json = FieldSetLookupService.buildFieldSetJson(set.name, defs);
+      final slug = FieldSetLookupService.slugifyFieldName(set.name);
+      final fileName = '${slug.isEmpty ? 'field_set' : slug}.json';
+      await Directory(_lookupsDir).create(recursive: true);
+      final path = '$_lookupsDir/$fileName';
+      await File(path).writeAsString(json);
+      _snack('Exported to $path');
+    } catch (e, st) {
+      await CrashLogService.instance.logError('_exportSet', e, st);
+      _snack('Export failed: $e');
+    }
+  }
+}
+
+// ── Field set detail (defs list) ──────────────────────────────────────────────
+
+class FieldSetDetailScreen extends StatefulWidget {
+  final int fieldSetId;
+
+  const FieldSetDetailScreen({super.key, required this.fieldSetId});
+
+  @override
+  State<FieldSetDetailScreen> createState() => _FieldSetDetailScreenState();
+}
+
+class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
+  FieldSet? _fieldSet;
+  List<CustomFieldDef> _defs = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final sets = await FieldSetRepository.instance.getFieldSets();
+    final set = sets.where((s) => s.id == widget.fieldSetId).firstOrNull;
+    final defs =
+        await FieldSetRepository.instance.getDefsForFieldSet(widget.fieldSetId);
+    if (mounted) {
+      setState(() { _fieldSet = set; _defs = defs; _loading = false; });
+    }
+  }
+
+  Future<void> _addDef() async {
+    final result = await showDialog<_FieldDefInput>(
+      context: context,
+      builder: (ctx) => const _AddFieldDefDialog(),
+    );
+    if (result == null) return;
+    try {
+      await FieldSetRepository.instance.addFieldDef(
+        fieldSetId: widget.fieldSetId,
+        fieldName: result.fieldName,
+        fieldLabel: result.fieldLabel,
+        fieldType: result.fieldType,
+        comboItems: result.comboItems,
+        isMandatory: result.isMandatory,
+        displayOrder: _defs.length,
+      );
+      _load();
+    } on DatabaseWriteException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _removeDef(CustomFieldDef def) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove field?'),
+        content: Text(
+          'Remove "${def.fieldLabel}"? The data is not permanently deleted.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await FieldSetRepository.instance.removeFieldDef(def.id!);
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kScaffoldCream,
+      appBar: AppBar(
+        backgroundColor: kProjectsAccent,
+        foregroundColor: Colors.white,
+        title: Text(_fieldSet?.name ?? 'Field Set'),
+        leading: BackButton(onPressed: () => context.pop()),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Add field',
+            onPressed: _addDef,
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _defs.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No fields yet.\nTap + to add one.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: _defs.length,
+                  itemBuilder: (context, i) {
+                    final def = _defs[i];
+                    return ListTile(
+                      title: Text(def.fieldLabel),
+                      subtitle: Text(
+                        '${def.fieldType}${def.isMandatory ? ' · required' : ''}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.remove_circle_outline, size: 20),
+                        tooltip: 'Remove field',
+                        onPressed: () => _removeDef(def),
+                      ),
+                    );
+                  },
+                ),
+    );
+  }
+}
+
+// ── Add field def dialog ──────────────────────────────────────────────────────
+
+class _FieldDefInput {
+  final String fieldName;
+  final String fieldLabel;
+  final String fieldType;
+  final List<String>? comboItems;
+  final bool isMandatory;
+
+  const _FieldDefInput({
+    required this.fieldName,
+    required this.fieldLabel,
+    required this.fieldType,
+    this.comboItems,
+    required this.isMandatory,
+  });
+}
+
+class _AddFieldDefDialog extends StatefulWidget {
+  const _AddFieldDefDialog();
+
+  @override
+  State<_AddFieldDefDialog> createState() => _AddFieldDefDialogState();
+}
+
+class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
+  final _labelController = TextEditingController();
+  final _comboController = TextEditingController();
+  String _fieldType = 'text';
+  bool _isMandatory = false;
+
+  static const _types = ['text', 'integer', 'double', 'combo'];
+
+  bool get _canAdd =>
+      _labelController.text.trim().isNotEmpty &&
+      (_fieldType != 'combo' || _comboController.text.trim().isNotEmpty);
+
+  @override
+  void initState() {
+    super.initState();
+    _labelController.addListener(() => setState(() {}));
+    _comboController.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _labelController.dispose();
+    _comboController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add field'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _labelController,
+              decoration: const InputDecoration(
+                labelText: 'Label *',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              textCapitalization: TextCapitalization.words,
+              autofocus: true,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _fieldType,
+              decoration: const InputDecoration(
+                labelText: 'Type',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              items: _types
+                  .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                  .toList(),
+              onChanged: (v) => setState(() => _fieldType = v!),
+            ),
+            if (_fieldType == 'combo') ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _comboController,
+                decoration: const InputDecoration(
+                  labelText: 'Options (comma-separated) *',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              value: _isMandatory,
+              onChanged: (v) => setState(() => _isMandatory = v ?? false),
+              title: const Text('Required'),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: _canAdd
+              ? () {
+                  final label = _labelController.text.trim();
+                  final comboItems = _fieldType == 'combo'
+                      ? _comboController.text
+                          .split(',')
+                          .map((s) => s.trim())
+                          .where((s) => s.isNotEmpty)
+                          .toList()
+                      : null;
+                  Navigator.of(context).pop(_FieldDefInput(
+                    fieldName: FieldSetLookupService.slugifyFieldName(label),
+                    fieldLabel: label,
+                    fieldType: _fieldType,
+                    comboItems: comboItems,
+                    isMandatory: _isMandatory,
+                  ));
+                }
+              : null,
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Shared helpers ────────────────────────────────────────────────────────────
+
+Future<String?> _nameDialog(
+  BuildContext context, {
+  required String title,
+  String initial = '',
+}) async {
+  final controller = TextEditingController(text: initial);
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: controller,
+        decoration: const InputDecoration(
+          labelText: 'Name',
+          border: OutlineInputBorder(),
+          isDense: true,
+        ),
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+          child: const Text('OK'),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return result;
+}
