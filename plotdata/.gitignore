@@ -33,6 +33,9 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Raw screenshot-automation output (curated finals live in assets/docs/images/)
+/screenshots/
+
 # Symbolication related
 app.*.symbols
 

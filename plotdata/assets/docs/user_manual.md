@@ -1,339 +1,490 @@
 # PlotData — User Manual
 
-**Version:** 0.1.0  
-**Platform:** Android  
-**Last updated:** 2026-06-08
+**Version:** 0.2.11
+**Platform:** Android
+**Last updated:** 2026-06-18
+
+This guide covers every screen and feature in PlotData. It is bundled inside the
+app, so it is always available offline in the field (About → User Manual).
+
+Use the **Contents** button (top-right of this screen) to jump to any heading.
 
 ---
 
-## Overview
+## 1. What PlotData is for
 
-PlotData (SMASH Companion Mobile) is an Android app for recording plant species observations within survey plots in the field. It works alongside SMASH Digital Mapper or ArcGIS FieldMaps, which capture the spatial plot data. PlotData captures the species-level data that those tools cannot.
+PlotData (SMASH Companion Mobile) records **plant species observations within
+survey plots**. It is the field companion to SMASH Digital Mapper and ArcGIS
+FieldMaps, which capture the *spatial* plot outline and attributes; PlotData
+captures the *species-level* data those tools cannot.
 
-The app stores all data in a `.scdb` file (a SQLite database). This file is prepared on the desktop before fieldwork and transferred back to the desktop afterwards for merging and export.
+All data lives in a single **`.scdb` file** — a SQLite database you keep on the
+device. A file holds one or more **projects**; each project holds **sites**
+(plots); each site holds **plant records**; records and sites can carry
+**photos**. You can build a file entirely on the device, or prepare one on the
+desktop and transfer it across.
 
----
+```
+.scdb file
+ └─ Project
+     └─ Site (plot)
+         ├─ Plant record ── photos
+         └─ Site photos
+```
 
-## Before You Start
-
-### Prerequisites
-
-You need a prepared `.scdb` file before PlotData can do anything useful.
-
-A `.scdb` file is created by SMASH Companion Desktop and must contain:
-- A species list (at least one species)
-- At least one project definition (or you can create projects on the device)
-- Custom field definitions (if any)
-
-Transfer the `.scdb` file to your Android device via USB before going into the field.
-
-If you open a `.scdb` file that fails validation (wrong schema version, no species list), the app shows an error dialog describing the problem. You cannot proceed without a valid file.
-
----
-
-## Screen-by-Screen Guide
-
-### 1. Home Screen
-
-**What you see:**
-- "PlotData" title and version number (v0.1.0)
-- **Open .scdb file** button (centre of screen)
-- **Recent Files** list (bottom of screen) — up to 5 files, showing filename and last-opened date
-- **View crash log** link (bottom)
-
-**Opening a file:**
-1. Tap **Open .scdb file** to launch the system file picker.
-2. Navigate to your `.scdb` file and select it.
-3. If the file passes validation, you are taken directly to the Projects screen.
-4. If validation fails, an error dialog explains the problem.
-
-**Opening a recent file:**
-- Tap any file in the Recent Files list. The app opens it immediately if it still exists.
-- If the file has been moved or deleted, a snackbar appears and the entry is removed from the list.
-
-**Viewing the crash log:**
-- Tap **View crash log** at the bottom of the screen.
-- Shows the last 50 lines of the internal error log.
-- Use **Copy all** to copy the log to the clipboard for reporting.
+> **Keep backups.** PlotData is free, open-source software provided with no
+> warranty. Export your data regularly (see [Exporting a project](#9-exporting-a-project))
+> and keep a copy off the device.
 
 ---
 
-### 2. Projects Screen
+## 2. The File Hub (home screen)
 
-**What you see:**
-- App bar showing "Projects" and the `.scdb` filename below it
-- A list of projects in the open file, each showing:
-  - Project name
-  - Plot source system (SMASH / FieldMaps / Other)
-  - Source filename (if set)
-  - Plot count and plant record count
-- A **+** floating action button (bottom right)
+![File Hub](images/home_screen.png)
 
-**Selecting a project:**
-- Tap a project row to select it and go to its Sites screen.
+The first screen is the **File Hub**. From here you:
 
-**Creating a new project:**
-- Tap the **+** button. This opens the New Project screen.
+- **Open .scdb file** — opens the Android file picker. The picker starts in the
+  folder of your most recently opened file; otherwise in
+  `Internal storage/plotdata/projects`. A valid file takes you straight to its
+  Projects list.
+- **New .scdb file** — creates a blank database in
+  `Internal storage/plotdata/projects/{name}.scdb` (visible over USB). If storage
+  access has not been granted, the file is saved to app-private storage instead
+  and the path is shown in a snackbar. A new file has no species — import one
+  before recording (see [Species lists](#10-species-lists-import--management)).
+- **Import species list** — jumps to the species importer for the open file
+  (open a file first).
+- **Recent Projects** — up to five recently opened *projects* (not just files),
+  each opening the file and dropping you on that project's site list. If the file
+  has moved, PlotData **asks** before removing the entry — it never disappears
+  silently.
+- **View crash log** — shows recent internal errors with a copy option, for
+  reporting problems.
 
-**Editing or deleting a project:**
-- **Long-press** a project row to see a bottom sheet with **Edit** and **Delete** options.
-- Delete shows a confirmation dialog stating how many plots and plant records will be permanently removed.
+**Overflow menu (⋮, top-right):**
 
-> Note: If the `.scdb` was prepared on the desktop, it will already contain one project. You can add more on the device.
+| Item | What it does |
+|---|---|
+| **Species lists** | Manage the named species lists in the open file ([§10](#10-species-lists-import--management)). |
+| **Name-confidence options** | Edit the identification-confidence vocabulary ([§11.2](#112-name-confidence-options)). Works with no file open — the list is app-wide. |
+| **About** | Version, storage status, database compaction, crash log, licence, and this manual. |
+
+**If a file will not open**, PlotData explains why: an incompatible schema
+version, or a file with no species list. Pick another file or re-prepare it.
 
 ---
 
-### 3. New / Edit Project Screen
+## 3. Projects
 
-**Fields:**
+![Projects](images/project_list.png)
+
+The **Projects** screen lists every project in the open file (the filename is
+shown under the title). Each row shows the project name, its plot source system,
+the source filename if set, and plot/record counts.
+
+- **Tap** a project to open its sites.
+- **+** (bottom-right) creates a new project.
+- **Long-press** a project for **Edit** or **Delete**. Deleting warns how many
+  sites and records will go with it. All deletes are *soft* — data is hidden, not
+  destroyed, and can be recovered on the desktop.
+
+> The Projects screen is global/blue. Export lives one level deeper, on the Sites
+> screen, so it is always clear which project you are exporting.
+
+### 3.1 Creating or editing a project
+
+![New project](images/project_entry.png)
 
 | Field | Required | Notes |
 |---|---|---|
-| Project name | Yes | e.g. "Eugowra Vegetation 2024" |
-| Plot source system | Yes | Choose SMASH, FieldMaps, or Other |
-| Source filename | No | The expected `.gpap` or source file — used for desktop merge verification |
-| Notes | No | Any free-text notes about the project |
-
-**Saving:**
-- Tap **Save** in the app bar or the **Save** button at the bottom.
-- The Save button is disabled until Project name is non-empty.
-- After saving a new project, you are taken directly to its Sites screen.
-
----
-
-### 4. Sites Screen
-
-**What you see:**
-- App bar showing the project name
-- A search/filter field at the top of the list
-- A scrollable list of sites for the selected project, each showing:
-  - Site number
-  - Survey date (if set)
-  - Surveyor name (if set)
-  - Plant record count
-- A **+** floating action button
-
-**Selecting a site:**
-- Tap a site row to open it for species entry (Site Detail screen).
-
-**Searching:**
-- Type in the search field to filter sites by site number.
-- Tap the **×** in the search field to clear the filter.
-
-**Creating a new site:**
-- Tap the **+** button.
-
-**Editing or deleting a site:**
-- **Long-press** a site row to see **Edit** and **Delete** options.
-- Delete shows a confirmation dialog stating how many plant records will be removed.
-
----
-
-### 5. New / Edit Site Screen
-
-**Fields:**
-
-| Field | Required | Notes |
-|---|---|---|
-| Site number | Yes | e.g. "EUG-042". Text is auto-capitalised. Must be unique within this project. |
-| Surveyor | No | Pre-filled from the last name you entered. |
-| Survey date | No | Tap the date field to open a date picker. Defaults to today. |
+| Project name | Yes | Max 100 characters. |
+| Plot source system | Yes | SMASH, FieldMaps, or Other. |
+| Plot source filename | No | The expected `.gpap`/source file — helps desktop merge verification. |
+| **Species list** | No | The named species list this project searches ([§10](#10-species-lists-import--management)). "(none)" until assigned. |
+| **Field set** | No | The custom fields recorded against each plant ([§11.1](#111-field-sets-reusable-custom-field-schemes)). |
 | Notes | No | Free text. |
 
-**Session site chips:**
-- If you have already entered other site numbers during this session, they appear as chips above the Site Number field.
-- Tapping a chip copies that site number into the Site Number field (useful if you are re-entering a site from a different project that has the same number).
-
-**Saving:**
-- Tap **Save** in the app bar or the **Save** button at the bottom.
-- If the site number already exists in this project, an inline error message appears below the field: "This site number already exists in this project." The save is blocked until you change the number.
-- The same site number can exist in a different project — this is not an error.
-- After saving, you are taken directly to the Site Detail screen for the new site.
+The **Species list** and **Field set** pickers each open a chooser listing the
+available items with counts, a **(none)** option to clear, and a shortcut to
+**import a new one**. Saving returns to the Projects list; open the project to
+reach its sites.
 
 ---
 
-### 6. Site Detail Screen — Main Recording Screen
+## 4. Sites
 
-This is where you spend most of your time in the field. It has three zones:
+![Sites](images/site_list.png)
 
-**App bar (always visible):**
-- Site number (large) and project name (small, grey) as the title
-- Record count ("N records") at the right
-- Fullscreen icon — launches the Site Display screen
-- Settings icon — toggles the species entry mode
+The **Sites** screen (teal) lists the plots in the current project, newest first,
+each showing site number, survey date, surveyor and record count.
 
-**Species entry widget (always visible below the app bar):**
-- The active input for recording a new plant species observation.
-- Two modes available (see below). Toggled via the settings icon.
+- **Search** box filters by site number; the **✕** clears it.
+- **+** creates a new site.
+- **Export / Report** icon (⬆ share, top-right) exports **this project**
+  ([§9](#9-exporting-a-project)).
+- **⋮** overflow → **Project details** to edit the project.
+- **Long-press** a site for **Edit** or **Delete** (delete warns of the record
+  count).
 
-**Plant records list (scrollable):**
-- All species recorded so far for this site, newest at the top.
-- Each row shows the species full name, notes (if any), and the time it was recorded (HH:MM).
-- A **delete (bin) icon** on the right of each row deletes that record after a confirmation prompt.
+### 4.1 Creating or editing a site
 
-> **Important:** Tapping a plant record row does nothing — records cannot be viewed or edited in detail in v0.1.0. Only deletion is available from this screen.
+![New site](images/site_entry.png)
 
-**Persistent notification:**
-- While you are on the Site Detail screen, a persistent notification appears in the Android notification shade.
-- It shows the project name and site number as a reminder, and can be tapped to return to the app.
-- The notification is cleared automatically when you leave the Site Detail screen.
-
----
-
-### 7. Species Entry — Mode A: Two-Dropdown (Genus → Species)
-
-**Best for:** Large species lists where you want to navigate by genus first.
-
-**How it works:**
-
-1. **Genus dropdown** — tap to open. A search box at the top lets you type to filter the list. Genera are sorted with most-used species at the top.
-2. Select a genus. The Species dropdown becomes active.
-3. **Species dropdown** — shows the species epithet (or the full name for genus-only entries), sorted by frequency of use.
-4. Select a species. The full binomial name is displayed in italics as a confirmation.
-5. If custom fields are defined (e.g. Coverage, Canopy layer), they appear below the species name.
-6. Fill in any custom fields. Fields marked with a red asterisk (\*) are mandatory.
-7. Tap **Add record**. The record is saved and the entry widget resets.
-
-**Genus-level identification:** If you can only identify to genus, select the genus then leave the Species dropdown empty (i.e. select the entry that shows the genus name alone, not an epithet). The record is saved with the genus as the full name.
-
-**Switching mode:** Tap the settings icon (top right of the screen) to switch to single-box mode. A snackbar confirms the change.
-
----
-
-### 8. Species Entry — Mode B: Single-Box Autocomplete
-
-**Best for:** Experienced botanists who know the binomial or a distinctive substring.
-
-**How it works:**
-
-1. **Search box** — type any part of the species name. You can type multiple words (e.g. "euc mac") and all terms must match anywhere in the name (case-insensitive). Results appear as a dropdown list below the search box.
-2. There is a 150 ms debounce — the search fires shortly after you stop typing.
-3. The list shows up to 15 results, sorted by frequency of use.
-4. Tap a result to select it. The search box fills with the full name and the results list hides.
-5. If custom fields are defined, they appear below the search box.
-6. Fill in any custom fields. Mandatory fields (\*) must be filled.
-7. Tap **Add record**. The record is saved and the widget resets.
-
-**Clearing a selection:** Tap the **×** icon in the search box to deselect the species and return to search mode.
-
-**On load / after adding a record:** The search box is blank and the full frequency-sorted list is available for browsing.
-
----
-
-### 9. Custom Fields
-
-If the desktop operator configured custom fields for the file, they appear in the species entry widget after you select a species.
-
-**Field types you may see:**
-
-| Type | Widget | Keyboard |
+| Field | Required | Notes |
 |---|---|---|
-| Text | Text field | Default keyboard |
-| Integer | Text field | Numeric keyboard (whole numbers) |
-| Decimal | Text field | Numeric keyboard with decimal point |
-| Combo | Dropdown | N/A |
+| Site number | Yes | Unique **within this project**. Trimmed, max 50 chars. A voice-input button is available. |
+| Surveyor | No | Pre-filled from your last entry. |
+| Survey date | No | Date picker, defaults to today. |
+| Notes | No | Free text. |
 
-- Mandatory fields have a red asterisk (\*) in their label.
-- If you try to add a record with a mandatory field empty, the record is not saved.
-- Custom field values are stored alongside the plant record and included in the desktop export.
-
----
-
-### 10. Site Display Screen
-
-**Purpose:** Shows the site number in the largest possible font for reading from a distance (≥ 3 metres) in full daylight.
-
-**To open:** Tap the fullscreen icon in the top-right of the Site Detail screen.
-
-**What you see:**
-- Near-black background
-- Project name in small grey text at the top
-- Site number filling the screen in bold white text (scaled to fit)
-
-**Behaviour:**
-- Screen rotates to landscape and locks.
-- Screen brightness is forced to maximum.
-- The site number is announced via TalkBack (accessibility).
-- **Tap anywhere** to dismiss and return to the Site Detail screen.
-- On dismiss, orientation and brightness are restored.
+- **Session chips:** site numbers you have entered this session appear as chips
+  above the field — tap one to copy it in (handy when the same number recurs
+  across projects).
+- The **same site number is allowed in a different project**, but a duplicate
+  *within* the project is blocked with an inline message.
 
 ---
 
-### 11. Frequency-Weighted Species Sort
+## 5. Recording plants — the Site Detail screen
 
-The species list in both entry modes automatically sorts species by how often you have recorded them:
+![Site Detail](images/site_detail_modeb.png)
 
-- Species recorded in the **current project** float to the top (local frequency).
-- Species recorded in **any project** in the file break ties (global frequency).
-- Species never recorded before appear at the bottom, in alphabetical order.
+This is where you spend most field time. It has three zones, top to bottom:
 
-This sort is automatic and transparent — it does not change which species are available, only their order in the list.
+1. **Banner** — project name (small) and site number (large, high-contrast).
+2. **Species entry panel** — always visible; never scrolls away.
+3. **Plant records list** — everything recorded at this site, newest first.
 
----
+**App-bar buttons:**
 
-## Navigation Summary
-
-```
-Home
-  └── [Open .scdb] → Projects
-        ├── [+] → New Project → Sites (for new project)
-        ├── [Tap project] → Sites
-        │     ├── [+] → New Site → Site Detail
-        │     ├── [Tap site] → Site Detail
-        │     │     ├── [Fullscreen icon] → Site Display
-        │     │     │     └── [Tap anywhere] → back to Site Detail
-        │     │     └── [Settings icon] → toggles species entry mode
-        │     └── [Long-press site] → Edit / Delete
-        └── [Long-press project] → Edit / Delete
-```
-
-**Back navigation:** The back arrow in the app bar navigates one level up. The Android back gesture also works.
-
----
-
-## Known Limitations (v0.1.0)
-
-| Limitation | Details |
+| Icon | Action |
 |---|---|
-| Plant records cannot be edited | Once added, a record can only be deleted. There is no detail screen for viewing or editing individual records. |
-| No notes per plant record at entry time | The species entry widget does not have a notes field. Notes can be seen if pre-existing, but cannot be added via the mobile app in this version. |
-| Custom field values not shown in list | The plant records list shows the species name and a notes field; custom field values (e.g. coverage) are stored but not displayed in the list. |
-| No voice input | The site number field does not have a voice input button. You can use Android's built-in keyboard microphone if available. |
-| No in-app file creation | You cannot create a new `.scdb` file on the device. Files must be prepared on the desktop first. |
+| Full-screen | Opens the [big site-number display](#7-the-full-screen-site-display) for reading aloud / cross-checking with SMASH. |
+| 🔍 recall | Opens the [Scientific-name recall sheet](#6-the-scientific-name-recall-sheet). |
+| ⚙ settings | Switches species-entry mode (two-dropdown ⇄ single-box). |
+| ⌄ / ⌃ collapse | Hides the entry panel and expands the records list to fill the screen. |
 
----
+**Plant record rows** show the scientific name (italic), a compact subtitle, a
+specimen-collected marker if set, and the entry time. **Tap a row** to open its
+[detail screen](#8-editing-a-plant-record-record-detail). There is no delete
+button here — records are removed from Record Detail only, and always by
+soft-delete.
 
-## Error Messages
+**Collapsed view (⌃):** hides the entry panel and shows each record's **field-set
+values** inline — a clean, read-friendly species list for reviewing a site.
 
-| Message | Cause | Action |
+### 5.1 Mode A — two dropdowns (genus → species)
+
+![Two-dropdown entry](images/site_detail_modea.png)
+
+Best when working through a large genus.
+
+1. **Genus** — a searchable list (type to filter from the start of the name),
+   ordered by how often you record each genus.
+2. **Species** — enabled after a genus is chosen; shows that genus's epithets,
+   frequency-sorted.
+3. The full name appears as a read-only confirmation, then any **field-set
+   fields** to fill.
+4. **Add record** saves and clears.
+
+- **Genus-only ID:** leave the species blank to record just the genus.
+- **`sp.` / `spp.`:** the species list always offers these two shorthand entries
+  (an unidentified species / several species), so repeat sightings of the same
+  unknown line up consistently.
+
+### 5.2 Mode B — single-box search
+
+![Single-box search](images/species_search_sections.png)
+
+Best when you know the name or a distinctive fragment.
+
+1. **Search box** — type any part of the name; multiple words all have to match.
+   The hint shows the project's assigned list name.
+2. **Results** appear in two labelled sections:
+   - **In this project** — species already recorded here (subtly tinted), up to 5.
+   - **The list** (named after the assigned list) — everything else, up to 10,
+     with a *"keep typing to narrow"* hint when more match.
+3. Pick a result, fill any field-set fields, **Add record**.
+
+**Match mode (⚙ in the search box):** choose how typed text matches —
+
+| Mode | "euc sal" finds | "euc" finds |
 |---|---|---|
-| "File not found: \<name\>" | A recent file has been moved or deleted. | The entry is removed from the recent list. Open the file from its new location. |
-| "This file is not compatible with this version of SMASH Companion." | `schema_version` is not 4. | Use the correct file or re-export from the desktop. |
-| "This file contains no species list." | `sc_species_list` is empty. | Re-export the field package from the desktop with a species list attached. |
-| "This site number already exists in this project." | Duplicate site number within a project. | Use a different site number, or tap a session chip to reuse an existing one. |
-| "Could not save. Check device storage." | SQLite write error (often disk full). | Free up device storage. Error details can be copied to clipboard. |
-| "Database error — please restart the app" | Unexpected database error while viewing records. | Copy the details and restart. Report via the crash log. |
+| **Contains** (default) | *Eucalyptus saligna* | *Eucalyptus*, *Leucopogon*, … (anywhere) |
+| **Starts with** | *Eucalyptus saligna* | *Eucalyptus …* only (anchored to the genus) |
+
+![Match-mode menu](images/match_mode_menu.png)
+
+The choice persists between sessions.
+
+> **Searching by common name:** even though rows show the **scientific name only**,
+> typing a common name or family *still finds* the species (matched behind the
+> scenes). To browse by common name or family deliberately, use the
+> [recall sheet](#6-the-scientific-name-recall-sheet). The common name and family
+> of a chosen species are shown on [Record Detail](#8-editing-a-plant-record-record-detail).
+
+### 5.3 Working names (red rows + photo recall)
+
+![Working-name row](images/working_name_tint.png)
+
+When you cannot put a final name to a plant, record it under a provisional
+**working name** (set a record's name confidence to **Working name** on Record
+Detail). After that, any search row for that name is tinted **red** in Mode B.
+
+**Long-press a red row** to open a read-only viewer of *every photo of that
+working name in the project* — so you can check "is this the same plant I called
+X last time?" If there are no photos yet, it says so. The red tint and photo
+recall clear automatically once no record still uses that name as a working name.
+
+### 5.4 Field-set fields (custom fields)
+
+If the project has a **field set** assigned, its fields appear under the chosen
+species. Types: text, whole number, decimal, and **combo** (suggests preset
+values but accepts anything you type, e.g. `5+` or `~30`). Mandatory fields carry
+a red asterisk and block **Add record** until filled. Values are stored with the
+record and appear in the collapsed site view, on Record Detail, and in exports.
 
 ---
 
-## Workflow Summary
+## 6. The Scientific-name recall sheet
 
-**Before fieldwork (desktop):**
-1. Open SMASH Companion Desktop.
-2. Create a project, attach a species list, configure custom fields.
-3. Export the field package to a `.scdb` file.
-4. Transfer the `.scdb` file to the Android device via USB.
+Opened with the 🔍 icon on Site Detail. This is a **lookup aid**, not a data-entry
+path — it helps you recover a scientific name, then drops it into the entry boxes.
+It uses the common-name / family / status data that came in with a **multi-column**
+species list (see [§10.2](#102-multi-column-import-column-mapping)). A bare
+scientific-name-only list has nothing to recall from, and the sheet says so.
 
-**In the field (PlotData mobile):**
-1. Open the `.scdb` file from the Home screen.
-2. Select or create a project.
-3. For each survey plot:
-   a. Create a new site (or select an existing one).
-   b. Record each plant species using either entry mode.
-   c. Use the fullscreen display to show the site number when consulting with SMASH / FieldMaps.
-4. Repeat across all sites.
+A segmented toggle at the top switches between up to three modes:
 
-**After fieldwork (desktop):**
-1. Transfer the `.scdb` file back to the desktop via USB.
-2. Open SMASH Companion Desktop, merge the `.scdb` with the GPAP or FieldMaps export.
-3. Review, edit, and export to CSV or HTML report.
+### 6.1 Family
+
+![Recall — family](images/name_recall_family.png)
+
+A single scrolling list of **families** (tinted headings) each followed by their
+**genera**, with a quick-filter box to jump to a family. Tap a **genus** to seed
+it and flip entry to **two-dropdown** mode. Useful when a genus has moved between
+families (e.g. *Acacia*: Mimosaceae → Fabaceae).
+
+### 6.2 Common name
+
+![Recall — common name](images/name_recall_common.png)
+
+A *contains* search over common names, shown as two columns (common name ↔
+scientific name). Tap a row to seed the **scientific name** and flip entry to
+**single-box** mode. The ✕ clears the search.
+
+### 6.3 Status — threatened & weed species
+
+![Recall — status](images/name_recall_status.png)
+
+Appears only when the assigned list carries **threatened** or **weed** species. It
+lists those species **sorted to keep congeners together** — the point being that a
+rare threatened species is easily mistaken for a common look-alike in the same
+genus, so a glance before entry primes your eye. Each row shows the scientific
+name (**bold** when threatened), the common name, and **National / State / Weed**
+pills. Tap to seed the name (single-box mode).
+
+When the list has *both* threatened and weed species, a filter chip row —
+**All / Threatened / Weeds** — narrows the list (hidden when there is only one
+kind, where filtering would do nothing).
+
+---
+
+## 7. The full-screen site display
+
+![Site display](images/site_display.png)
+
+The full-screen icon on Site Detail shows the **site number as large as the screen
+allows** on a near-black background, with the project name above it. It locks to
+landscape, forces maximum brightness, and reads the number aloud for
+accessibility. **Tap anywhere** to dismiss; orientation and brightness are
+restored. Use it to read a site number from a distance or cross-check against
+SMASH/FieldMaps.
+
+---
+
+## 8. Editing a plant record (Record Detail)
+
+![Record Detail](images/record_detail.png)
+
+Tap any record on Site Detail to open it. Here you can:
+
+- **Correct the scientific name** — read-only by default (so a stray tap can't
+  change it); tap the ✎ pencil to edit. A corrected name is split into
+  genus/epithet, registered in the project's list, and saved on the record. Use
+  this for misidentifications, renamed genera, or species not in the imported list
+  (e.g. a naturalised exotic).
+- **Common name & family** — shown read-only when the list carries them.
+- **Field-set fields** and **Notes** — editable.
+- **Name confidence** — a managed dropdown that also accepts free text. Setting it
+  to **Working name** flags the name across the project (see [§5.3](#53-working-names-red-rows--photo-recall));
+  the standard options are editable in [Name-confidence options](#112-name-confidence-options).
+- **Specimen collected** — a checkbox; this is the only place it can be set.
+- **Photos** — a thumbnail strip with an inline camera button.
+- **Delete** — soft-delete, with confirmation.
+
+Your edits are saved when you press **Save**, the back button, *or* the Android
+back gesture — a corrected name is never lost by backing out.
+
+---
+
+## 9. Exporting a project
+
+![Export sheet](images/site_list_export.png)
+
+Export is **per project**. Open the project's **Sites** screen and tap the
+**Export / Report** (share) icon. The sheet names the project and shows its site,
+record and photo counts plus an estimated size.
+
+- **Create & Share Export** builds a ZIP and hands it to the Android share sheet
+  (email, Drive, Files, Bluetooth, …). The ZIP holds `backup.json` (all of the
+  project's data, including soft-deleted rows) and the project's photos.
+- **Final export** toggle — for a completed survey. It additionally bundles a
+  word-processor-ready **species report** (`species_report.html`) and prefixes
+  the filename `final_` instead of `progress_`. The filename also carries the
+  project name, so a folder of exports groups by project at a glance.
+
+A size warning appears past ~25 MB (some mail servers reject large attachments —
+share via Drive or Files instead). Errors offer a **Copy details** button.
+
+> There is no whole-file export — you always export one project at a time.
+
+---
+
+## 10. Species lists — import & management
+
+A **named species list** is the pool of names a project searches. Lists live in
+the `.scdb` file and can be shared across projects. Manage them from the File Hub
+overflow → **Species lists**, or assign/import one while editing a project.
+
+![Species lists](images/species_lists.png)
+
+The **Species lists** screen shows each list's name, species count, source file
+and import date. You can **rename** a list, or **delete** it (soft-delete; if it
+is assigned to projects you are warned which).
+
+### 10.1 Single-column import
+
+![Single-column import](images/species_import_single.png)
+
+The simplest source is a plain text file with **one scientific name per line**
+(`#` comments and surrounding quotes are ignored). Pick the file, review the
+preview, give the list a **name** (pre-filled from the filename), and **Import**.
+If a list of that name exists you are warned that importing replaces its species.
+
+### 10.2 Multi-column import (column mapping)
+
+![Column mapping](images/species_import_mapping.png)
+
+A real spreadsheet export — e.g. a Darwin Core CSV/TSV — is imported by **mapping
+columns**. PlotData detects the delimiter and, when the file has a header row,
+shows a **column-mapping panel**:
+
+- **Scientific name** — required (best-guessed from the headers, falls back to the
+  first column).
+- **Common name**, **Family**, **Establishment means** (origin), **Weed category**
+  — each optional, chosen from a header dropdown with a leading "(none)".
+
+The preview and species count update live as you change the mapping. These extra
+columns power the [recall sheet](#6-the-scientific-name-recall-sheet) and appear
+on Record Detail.
+
+> **A single-column file skips this panel** and imports exactly as in §10.1 — so
+> column mapping is invisible unless your file actually has multiple columns. If
+> you expected the mapping panel and did not get it, your file has only one
+> column (or no header row).
+
+**"Only import matching rows" (include filter):** an Atlas of Living Australia
+download contains *every* kingdom, so an unfiltered import would pull in animals
+and fungi. Optionally pick a **filter column** and **value** to keep only matching
+rows (case-insensitive). When the file has a **kingdom** column it is **pre-filled
+to `Plantae`** for you — clear it, or change it (e.g. `phylum = Tracheophyta` for
+vascular plants only). A *"X of N rows kept"* note shows while the filter is
+active.
+
+Imports are robust: odd characters, quotes, commas and bad bytes are stored
+verbatim and can never corrupt the file.
+
+---
+
+## 11. Reusable schemes & vocabularies
+
+### 11.1 Field sets (reusable custom-field schemes)
+
+![Field sets](images/field_sets.png)
+
+A **field set** is a named group of custom fields (e.g. Braun-Blanquet
+cover-abundance, BAM) assigned to a project so every plant is recorded against the
+same fields. Build a set by hand, or **import** one from a JSON **lookup file** in
+`Internal storage/plotdata/lookups/` (app-bar **Import from JSON**). Each field has
+a label, a type (text / integer / double / combo) and, for combos, a list of
+suggested values.
+
+- **Importing onto an existing name** offers **Replace** (in place — projects stay
+  linked and existing values survive) or **Rename** (import as a new set).
+- **Export to JSON** (a set's long-press menu) writes the set back to the lookups
+  folder so it can be reused in another file.
+
+### 11.2 Name-confidence options
+
+![Name-confidence options](images/name_confidence_options.png)
+
+The **Name confidence** vocabulary used on Record Detail is yours to manage (File
+Hub overflow → **Name-confidence options** — works with no file open, as the list
+is app-wide). Drag to reorder, add or remove options, and **Import** / **Export**
+the list as JSON in the lookups folder. Defaults: Field ID, Genus, Family, Poor
+condition, National Herbarium. **Working name** is always offered regardless of
+your edits — it drives the red-row photo recall and can never be removed by
+mistake.
+
+---
+
+## 12. Working alongside SMASH / FieldMaps
+
+Neither SMASH nor FieldMaps can launch other apps, so on Android:
+
+- **Split-screen** — run SMASH/FieldMaps and PlotData side by side.
+- **Persistent notification** — while a file is open, PlotData posts a
+  notification showing the current project and site; tap it to jump back into the
+  app after switching away.
+
+---
+
+## 13. Housekeeping & troubleshooting (About screen)
+
+![About](images/about.png)
+
+About (File Hub overflow → **About**) shows the app version and schema version,
+the open file, and:
+
+- **Storage access** — whether files save to the USB-visible
+  `plotdata/projects` folder; tap to grant if not.
+- **Compact database** — reclaims space left by re-imported lists and edits.
+  Soft-deleted records are kept and stay recoverable.
+- **Crash log** — recent errors, with copy-to-clipboard for reporting.
+- **Licence / Disclaimer** — MIT licence; free software, no warranty, keep
+  backups.
+
+### Common messages
+
+| Message | Meaning / fix |
+|---|---|
+| *Incompatible version* | The file's schema is too old/new — re-prepare it. |
+| *This file contains no species list* | Import a species list before recording ([§10](#10-species-lists-import--management)). |
+| *This site number already exists in this project* | Use a different number, or tap a session chip. |
+| *Could not save — device storage may be full* | Free up space; details can be copied. |
+
+---
+
+## 14. A typical field workflow
+
+1. **Prepare** — open or create a file; import a species list; (optionally) assign
+   a field set; create a project.
+2. **At each plot** — create a site (number + date + surveyor), then record each
+   plant in Mode A or Mode B. Add photos and notes where useful; flag uncertain
+   plants as *working names*.
+3. **Cross-check** — use the full-screen display and the recall sheet as needed.
+4. **Export** — from the project's Sites screen, share a **progress** export to
+   back up, or a **final** export (with species report) when the survey is done.
+5. **Keep a copy off the device.**

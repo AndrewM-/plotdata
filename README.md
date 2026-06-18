@@ -8,15 +8,17 @@ mapping tools such as **SMASH Digital Mapper** and **ArcGIS FieldMaps** are not
 designed to record. The two work side by side: the mapping tool fixes *where* the
 plot is; PlotData records *what grows there*.
 
-> **Status: Beta (v0.2.10).** In active single-developer development. The app is
+> **Status: Beta (v0.2.11).** In active single-developer development. The app is
 > usable in the field but the feature set and data schema are still evolving.
 
 ---
 
 ## How it fits into a survey
 
-PlotData reads and writes a single `.scdb` file — a SQLite database prepared on the
-desktop before fieldwork and transferred back afterwards for merging and export.
+PlotData reads and writes a single `.scdb` file — a SQLite database. It can be
+prepared on the desktop before fieldwork and transferred back afterwards for
+merging and export, or created from scratch on the device (new file + imported
+species list) and shared per project straight from the app.
 
 ```
 Desktop (before)        →   Field (PlotData)          →   Desktop (after)
@@ -35,10 +37,22 @@ works fully **offline** — no signal required in the field.
   records, with a fast entry widget tuned for repetitive field capture.
 - **Two species-entry modes** — a genus→species two-dropdown for navigating large
   lists, and a single-box substring autocomplete for experienced botanists.
+- **Species lists, imported on the device** — one name per line, or a full
+  spreadsheet (e.g. a Darwin Core CSV) mapped column-by-column, carrying common
+  name, family, origin and weed category.
+- **Scientific-name recall** — when a name escapes you, look it up by common name,
+  by family, or from a threatened-and-weed list, and drop it straight into entry.
+- **Working names** — flag an uncertain plant; its rows turn red and a long-press
+  recalls every past photo of that name to confirm a repeat sighting.
+- **Editable records** — correct a scientific name, set name confidence, mark a
+  specimen collected, add notes and photos after entry.
+- **Reusable field sets** — text, integer, decimal and combo fields, built on the
+  device or imported as JSON, appear inline during entry and travel with each
+  record.
 - **Frequency-weighted sorting** — species you record most float to the top, per
   project and across the file.
-- **Custom fields** — text, integer, decimal and combo fields defined on the
-  desktop appear inline during entry and travel with each record.
+- **Per-project export** — share a single project as a ZIP (data + photos), with an
+  optional word-processor species report on final export.
 - **Site coordinates** — captured at site creation, independent of photos.
 - **Site photos** and a high-visibility **Site Display** screen for reading a site
   number at arm's length in full daylight.

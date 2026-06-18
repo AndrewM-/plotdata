@@ -34,43 +34,65 @@ class BackupService {
 
   static const int largeSizeWarningBytes = 25 * 1024 * 1024;
 
-  Future<BackupStats> computeStats() async {
+  /// Counts and size estimate for a **single project's** export. All queries are
+  /// scoped to [projectId] by joining sites → records → photos back to the
+  /// project, so the figures the user sees match exactly what the ZIP will hold.
+  Future<BackupStats> computeStats(int projectId) async {
     final db = await DatabaseHelper.instance.database;
 
     int oneCount(List<Map<String, dynamic>> rows) =>
         (rows.first['cnt'] as int?) ?? 0;
 
-    final projectCount = oneCount(await db.rawQuery(
-        'SELECT COUNT(*) AS cnt FROM sc_projects WHERE deleted_at IS NULL'));
     final siteCount = oneCount(await db.rawQuery(
-        'SELECT COUNT(*) AS cnt FROM sc_plots WHERE deleted_at IS NULL'));
+        'SELECT COUNT(*) AS cnt FROM sc_plots '
+        'WHERE deleted_at IS NULL AND project_id = ?',
+        [projectId]));
     final recordCount = oneCount(await db.rawQuery(
-        'SELECT COUNT(*) AS cnt FROM sc_plant_records WHERE deleted_at IS NULL'));
+        'SELECT COUNT(*) AS cnt FROM sc_plant_records r '
+        'JOIN sc_plots p ON r.plot_id = p.id '
+        'WHERE r.deleted_at IS NULL AND p.project_id = ?',
+        [projectId]));
     final recPhotos = oneCount(await db.rawQuery(
-        'SELECT COUNT(*) AS cnt FROM sc_record_photos WHERE deleted_at IS NULL'));
+        'SELECT COUNT(*) AS cnt FROM sc_record_photos ph '
+        'JOIN sc_plant_records r ON ph.record_id = r.id '
+        'JOIN sc_plots p ON r.plot_id = p.id '
+        'WHERE ph.deleted_at IS NULL AND p.project_id = ?',
+        [projectId]));
     final sitePhotos = oneCount(await db.rawQuery(
-        'SELECT COUNT(*) AS cnt FROM sc_plot_photos WHERE deleted_at IS NULL'));
+        'SELECT COUNT(*) AS cnt FROM sc_plot_photos ph '
+        'JOIN sc_plots p ON ph.plot_id = p.id '
+        'WHERE ph.deleted_at IS NULL AND p.project_id = ?',
+        [projectId]));
     final photoCount = recPhotos + sitePhotos;
 
-    // Estimate: sum actual file sizes of all photos (including soft-deleted)
-    // plus ~512 bytes per DB row for the JSON overhead.
+    // Estimate: sum actual file sizes of all of the project's photos (including
+    // soft-deleted, since the ZIP carries them) plus ~512 bytes per DB row for
+    // the JSON overhead.
     int photoBytes = 0;
-    final allPaths = [
-      ...(await db.query('sc_record_photos', columns: ['file_path']))
+    final paths = [
+      ...(await db.rawQuery(
+              'SELECT ph.file_path AS file_path FROM sc_record_photos ph '
+              'JOIN sc_plant_records r ON ph.record_id = r.id '
+              'JOIN sc_plots p ON r.plot_id = p.id '
+              'WHERE p.project_id = ?',
+              [projectId]))
           .map((r) => r['file_path'] as String),
-      ...(await db.query('sc_plot_photos', columns: ['file_path']))
+      ...(await db.rawQuery(
+              'SELECT ph.file_path AS file_path FROM sc_plot_photos ph '
+              'JOIN sc_plots p ON ph.plot_id = p.id '
+              'WHERE p.project_id = ?',
+              [projectId]))
           .map((r) => r['file_path'] as String),
     ];
-    for (final path in allPaths) {
+    for (final path in paths) {
       try {
         photoBytes += await File(path).length();
       } catch (_) {}
     }
-    final estimatedBytes =
-        photoBytes + (projectCount + siteCount + recordCount) * 512;
+    final estimatedBytes = photoBytes + (1 + siteCount + recordCount) * 512;
 
     return BackupStats(
-      projectCount: projectCount,
+      projectCount: 1,
       siteCount: siteCount,
       recordCount: recordCount,
       photoCount: photoCount,
@@ -78,7 +100,16 @@ class BackupService {
     );
   }
 
-  Future<String> createBackupZip({bool isFinal = false}) async {
+  /// Builds a ZIP for a **single project** ([projectId]) and returns its path.
+  /// The JSON, the bundled photos and (on final exports) the species report all
+  /// cover only that project, so the user can share one project's data without
+  /// dragging the whole file along. [projectName] is used only to label the
+  /// output filename.
+  Future<String> createBackupZip({
+    required int projectId,
+    required String projectName,
+    bool isFinal = false,
+  }) async {
     final tempDir = await getTemporaryDirectory();
 
     // Remove any previous backup ZIPs (all known prefixes).
@@ -130,6 +161,20 @@ class BackupService {
       (defsByFieldSet[fieldSetId] ??= []).add(CustomFieldDef.fromMap(row));
     }
 
+    // Scope everything to the one project being exported. The selected project
+    // is always live, but soft-deleted sites/records below it are still carried
+    // (the backup is a complete archive of that project).
+    final exportProjects =
+        projects.where((proj) => proj['id'] == projectId).toList();
+    final projectPlotIds = {
+      for (final plot in plotsByProject[projectId] ?? const [])
+        plot['id'] as int
+    };
+    final projectRecordIds = {
+      for (final plotId in projectPlotIds)
+        for (final rec in recordsByPlot[plotId] ?? const []) rec['id'] as int
+    };
+
     final dbSchemaVersion =
         await MetadataRepository.instance.getMetadataValue('schema_version') ??
             '7';
@@ -144,7 +189,7 @@ class BackupService {
       'exported_by': 'PlotData ${await AppInfo.instance.version}',
       'db_schema_version': int.tryParse(dbSchemaVersion) ?? 8,
       'source_file': sourceFile,
-      'projects': projects.map((proj) {
+      'projects': exportProjects.map((proj) {
         final projectId = proj['id'] as int;
         return <String, dynamic>{
           'id': proj['id'],
@@ -213,17 +258,19 @@ class BackupService {
     final now = DateTime.now();
     final stamp = DateFormat('yyyyMMdd_HHmm').format(now);
     final prefix = isFinal ? 'final' : 'progress';
-    final zipPath = p.join(tempDir.path, '${prefix}_$stamp.zip');
+    final slug = _slugifyProjectName(projectName);
+    final zipPath = p.join(tempDir.path, '${prefix}_${slug}_$stamp.zip');
     final tempJson =
         File(p.join(tempDir.path, '_plotdata_export_tmp.json'));
     await tempJson.writeAsString(jsonString);
 
     // Final exports also carry a CSS-free, image-free HTML species report for
-    // import into a word processor (save as .docx/.odt).
+    // import into a word processor (save as .docx/.odt). Scoped to the one
+    // project being exported.
     File? tempHtml;
     if (isFinal) {
       final html = buildSpeciesReportHtml(
-        projects: projects,
+        projects: exportProjects,
         plotsByProject: plotsByProject,
         recordsByPlot: recordsByPlot,
         defsByFieldSet: defsByFieldSet,
@@ -242,6 +289,7 @@ class BackupService {
         await encoder.addFile(tempHtml, 'species_report.html');
       }
       for (final ph in recordPhotos) {
+        if (!projectRecordIds.contains(ph['record_id'] as int)) continue;
         final filePath = ph['file_path'] as String;
         final f = File(filePath);
         if (await f.exists()) {
@@ -249,6 +297,7 @@ class BackupService {
         }
       }
       for (final ph in plotPhotos) {
+        if (!projectPlotIds.contains(ph['plot_id'] as int)) continue;
         final filePath = ph['file_path'] as String;
         final f = File(filePath);
         if (await f.exists()) {
@@ -402,17 +451,34 @@ class BackupService {
     return const {};
   }
 
-  Future<void> shareBackupViaEmail(String zipPath, {bool isFinal = false}) async {
-    // Extract date from filename regardless of prefix (e.g. progress_20260609_1030).
+  /// Turns a project name into a filename-safe slug for the export filename:
+  /// lowercased, non-word runs collapsed to single underscores, trimmed, and
+  /// capped at 30 chars so the timestamped name stays readable. Falls back to
+  /// "project" if the name has no usable characters.
+  static String _slugifyProjectName(String name) {
+    var slug = name
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    if (slug.length > 30) slug = slug.substring(0, 30).replaceAll(RegExp(r'_+$'), '');
+    return slug.isEmpty ? 'project' : slug;
+  }
+
+  Future<void> shareBackupViaEmail(
+    String zipPath, {
+    required String projectName,
+    bool isFinal = false,
+  }) async {
+    // Extract date from filename regardless of prefix/slug (e.g.
+    // progress_lake_george_20260609_1030).
     final name = p.basenameWithoutExtension(zipPath);
     final match = RegExp(r'(\d{4})(\d{2})(\d{2})_\d{4}').firstMatch(name);
     final dateLabel = match != null
         ? '${match.group(1)}-${match.group(2)}-${match.group(3)}'
         : DateTime.now().toIso8601String().substring(0, 10);
 
-    final subject = isFinal
-        ? 'PlotData Final Export $dateLabel'
-        : 'PlotData Backup $dateLabel';
+    final kind = isFinal ? 'Final Export' : 'Export';
+    final subject = 'PlotData $kind — $projectName — $dateLabel';
 
     await Share.shareXFiles(
       [XFile(zipPath, mimeType: 'application/zip')],

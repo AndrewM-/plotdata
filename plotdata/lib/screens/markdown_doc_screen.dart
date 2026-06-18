@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:go_router/go_router.dart';
+import '../screen_accents.dart';
 
 /// Renders a bundled Markdown document (the User Manual, Quick Start Guide, …)
 /// from app assets. Works fully offline — everything is baked into the APK, so
@@ -200,8 +201,10 @@ class _MarkdownDocScreenState extends State<MarkdownDocScreen> {
     final sections = _sections;
     final hasHeadings = sections?.any((s) => s.slug != null) ?? false;
     return Scaffold(
-      backgroundColor: const Color(0xFFECF0DC),
+      backgroundColor: kScaffoldCream,
       appBar: AppBar(
+        backgroundColor: kProjectsAccent,
+        foregroundColor: Colors.white,
         title: Text(widget.title),
         actions: [
           if (hasHeadings)

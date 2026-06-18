@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/database_provider.dart';
@@ -6,6 +7,8 @@ import '../screen_accents.dart';
 import '../repositories/plot_repository.dart';
 import '../repositories/project_repository.dart';
 import '../models/plot.dart';
+import '../services/backup_service.dart';
+import '../services/crash_log_service.dart';
 
 class SiteListScreen extends ConsumerStatefulWidget {
   final int projectId;
@@ -68,6 +71,18 @@ class _SiteListScreenState extends ConsumerState<SiteListScreen> {
         ),
         leading: BackButton(onPressed: () => context.pop()),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.ios_share),
+            tooltip: 'Export / Report',
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              builder: (_) => _ExportBottomSheet(
+                projectId: widget.projectId,
+                projectName: _projectName,
+              ),
+            ),
+          ),
           PopupMenuButton<_SiteListMenuAction>(
             onSelected: (action) async {
               switch (action) {
@@ -251,3 +266,251 @@ class _SiteTile extends ConsumerWidget {
 }
 
 enum _SiteListMenuAction { projectDetails }
+
+// ── Export bottom sheet ───────────────────────────────────────────────────────
+
+/// Builds and shares a ZIP for a single project (JSON + photos, plus an HTML
+/// species report on final exports). Scoped to the project named in the app bar
+/// so it is always clear which project is being exported.
+class _ExportBottomSheet extends StatefulWidget {
+  const _ExportBottomSheet({
+    required this.projectId,
+    required this.projectName,
+  });
+
+  final int projectId;
+  final String projectName;
+
+  @override
+  State<_ExportBottomSheet> createState() => _ExportBottomSheetState();
+}
+
+class _ExportBottomSheetState extends State<_ExportBottomSheet> {
+  BackupStats? _stats;
+  bool _loadingStats = true;
+  bool _building = false;
+  bool _isFinal = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStats();
+  }
+
+  Future<void> _loadStats() async {
+    try {
+      final stats = await BackupService.instance.computeStats(widget.projectId);
+      if (mounted) setState(() { _stats = stats; _loadingStats = false; });
+    } catch (e) {
+      if (mounted) setState(() { _loadingStats = false; _error = e.toString(); });
+    }
+  }
+
+  Future<void> _buildAndShare() async {
+    setState(() { _building = true; _error = null; });
+    try {
+      final zipPath = await BackupService.instance.createBackupZip(
+        projectId: widget.projectId,
+        projectName: widget.projectName,
+        isFinal: _isFinal,
+      );
+      await BackupService.instance.shareBackupViaEmail(
+        zipPath,
+        projectName: widget.projectName,
+        isFinal: _isFinal,
+      );
+    } catch (e, st) {
+      await CrashLogService.instance.logError('createBackupZip', e, st);
+      if (mounted) setState(() { _error = '$e\n\n$st'; });
+    } finally {
+      if (mounted) setState(() { _building = false; });
+    }
+  }
+
+  String _fmtBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final stats = _stats;
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          16 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Export / Report', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              widget.projectName,
+              style: theme.textTheme.titleSmall
+                  ?.copyWith(color: kSitesAccent, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 16),
+
+            // Stats summary
+            if (_loadingStats)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else if (stats != null) ...[
+              _StatRow('Sites', stats.siteCount),
+              _StatRow('Plant records', stats.recordCount),
+              _StatRow('Photos', stats.photoCount),
+              const SizedBox(height: 8),
+              Text(
+                'Estimated ZIP size: ~${_fmtBytes(stats.estimatedBytes)}',
+                style: const TextStyle(fontSize: 13, color: Colors.grey),
+              ),
+              if (stats.estimatedBytes > BackupService.largeSizeWarningBytes) ...[
+                const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.warning_amber_outlined,
+                        color: Colors.orange, size: 16),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'This export is large. Some email providers may reject'
+                        ' attachments over 10 MB.',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.orange),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+
+            const SizedBox(height: 12),
+
+            // Final-export toggle
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Final export'),
+              subtitle: const Text(
+                  'Survey complete — adds species report; prefixes filename "final_"'),
+              value: _isFinal,
+              onChanged: _building ? null : (v) => setState(() => _isFinal = v),
+            ),
+
+            const SizedBox(height: 8),
+
+            // Action button
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: (_building || _loadingStats) ? null : _buildAndShare,
+                icon: _building
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.share_outlined),
+                label: Text(_building
+                    ? 'Building export…'
+                    : 'Create & Share Export'),
+              ),
+            ),
+
+            // Error panel
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Export failed',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.onErrorContainer,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _error!,
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: theme.colorScheme.onErrorContainer),
+                      maxLines: 5,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: theme.colorScheme.onErrorContainer,
+                        ),
+                        onPressed: () async {
+                          await Clipboard.setData(
+                              ClipboardData(text: _error!));
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text('Copied to clipboard')),
+                            );
+                          }
+                        },
+                        child: const Text('Copy details'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatRow extends StatelessWidget {
+  final String label;
+  final int count;
+  const _StatRow(this.label, this.count);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(child: Text(label)),
+          Text(
+            count.toString(),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}

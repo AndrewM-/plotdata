@@ -1,66 +1,88 @@
 # PlotData — Quick Start Guide
 
-**Version:** 0.2.10
+**Version:** 0.2.11
 **Platform:** Android
-**Last updated:** 2026-06-17
+**Last updated:** 2026-06-18
 
-> A one-page walkthrough to get you recording in the field. For full detail, see
+> A one-page walkthrough to get you recording. For full detail on any step, see
 > the [User Manual](/manual) (also on the About screen).
 
 ---
 
 ## Contents
 
-1. [Open a data file](#1-open-a-data-file)
-2. [Pick a project and site](#2-pick-a-project-and-site)
-3. [Record a species](#3-record-a-species)
-4. [Add photos](#4-add-photos)
-5. [Back up and return](#5-back-up-and-return)
+1. [Open or create a file](#1-open-or-create-a-file)
+2. [Get a species list in](#2-get-a-species-list-in)
+3. [Make a project and a site](#3-make-a-project-and-a-site)
+4. [Record plants](#4-record-plants)
+5. [Photos & fixing names](#5-photos--fixing-names)
+6. [Export & back up](#6-export--back-up)
 
 ---
 
-## 1. Open a data file
+## 1. Open or create a file
 
-PlotData stores everything in a `.scdb` file prepared on the desktop.
+PlotData stores everything in one `.scdb` file on the device.
 
-1. Transfer the `.scdb` file to your device over USB before heading out.
-2. Open **PlotData** and tap **Open**, then pick the file.
-3. If the file is valid you land on the project list. If not, an error dialog
-   explains what is missing (wrong schema version, or no species list).
-
----
-
-## 2. Pick a project and site
-
-1. Tap a **project** to see its sites.
-2. Tap a **site** to open it, or **＋** to create a new one.
-3. New sites capture your **latitude/longitude** at creation — stand at the plot
-   centre when you create it.
+- **Open** an existing file (transfer it over USB first if it was made on the
+  desktop), **or** tap **New .scdb file** to start a blank one.
+- Files live in `Internal storage/plotdata/projects` so you can copy them over USB.
 
 ---
 
-## 3. Record a species
+## 2. Get a species list in
 
-1. On the site, tap **Add record**.
-2. Search by **scientific name** (or switch to common-name recall if you are
-   unsure of the scientific name).
-3. Set the **name confidence** and any custom fields your project defines.
-4. **Save**. The record is added to the site list.
+A new file has no species yet. Tap **Import species list** (or File Hub menu →
+**Species lists**) and pick a text file:
 
----
-
-## 4. Add photos
-
-1. From a site or record, tap the **camera** to attach a photo.
-2. Photos are stored inside the data file and travel with it.
+- **One name per line** imports straight away.
+- A **spreadsheet (CSV)** lets you **map columns** — set the scientific-name
+  column, and optionally common name, family, origin and weed category. Those
+  extras power common-name and threatened-species recall later.
 
 ---
 
-## 5. Back up and return
+## 3. Make a project and a site
 
-1. Keep a **backup** of your `.scdb` file — field data is irreplaceable.
-2. Transfer the file back to the desktop for merging and export.
+1. On **Projects**, tap **＋** to create a project. Assign its **species list**
+   (and a **field set** if you record cover/strata).
+2. Open the project, tap **＋** on **Sites**, and enter a **site number**
+   (date and surveyor are pre-filled).
 
 ---
 
-*Lost? Open the **User Manual** from the About screen for step-by-step detail.*
+## 4. Record plants
+
+On the site screen, the entry panel is always at the top. Two modes (⚙ to switch):
+
+- **Single-box** — type any part of the name; pick from the results.
+- **Two-dropdown** — choose a genus, then a species.
+
+Fill any project fields, tap **Add record**. Stuck on a name? Tap the **🔍 recall**
+icon to look it up by **common name**, **family**, or **threatened/weed status**,
+then it drops into the entry boxes.
+
+---
+
+## 5. Photos & fixing names
+
+Tap a record to open its detail screen, where you can attach **photos**, add
+**notes**, set **name confidence** (use **Working name** for an uncertain ID —
+its rows turn red and long-press shows your past photos of it), correct the
+**scientific name**, or mark a **specimen collected**.
+
+---
+
+## 6. Export & back up
+
+From a project's **Sites** screen, tap the **Export / Report** (share) icon:
+
+- **Create & Share Export** for a progress backup.
+- Turn on **Final export** when the survey is done — it adds a word-processor
+  species report.
+
+Field data is irreplaceable — **keep a copy off the device.**
+
+---
+
+*Need more detail? Open the **User Manual** from the About screen.*
