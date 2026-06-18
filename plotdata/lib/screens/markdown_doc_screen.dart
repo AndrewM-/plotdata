@@ -177,6 +177,18 @@ class _MarkdownDocScreenState extends State<MarkdownDocScreen> {
     );
   }
 
+  /// Vertical breathing room before a section, keyed off its heading level so
+  /// top-level topics (`#` / `##`) get a clear gap and sub-topics (`###`) a
+  /// smaller one. The first (preamble) section gets none.
+  double _topGap(int? level, bool isFirst) {
+    if (isFirst) return 0;
+    return switch (level) {
+      1 || 2 => 28,
+      3 => 16,
+      _ => 8,
+    };
+  }
+
   Widget _buildImage(Uri uri, String? imageTitle, String? alt) {
     final path = uri.toString();
     final assetUri = path.startsWith('assets/') ? path : 'assets/docs/$path';
@@ -231,13 +243,17 @@ class _MarkdownDocScreenState extends State<MarkdownDocScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final section in sections)
-                        MarkdownBody(
-                          key: section.key,
-                          data: section.text,
-                          selectable: true,
-                          onTapLink: _onTapLink,
-                          imageBuilder: _buildImage,
+                      for (final (i, section) in sections.indexed)
+                        Padding(
+                          padding:
+                              EdgeInsets.only(top: _topGap(section.level, i == 0)),
+                          child: MarkdownBody(
+                            key: section.key,
+                            data: section.text,
+                            selectable: true,
+                            onTapLink: _onTapLink,
+                            imageBuilder: _buildImage,
+                          ),
                         ),
                     ],
                   ),

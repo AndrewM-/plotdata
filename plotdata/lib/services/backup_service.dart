@@ -264,10 +264,11 @@ class BackupService {
         File(p.join(tempDir.path, '_plotdata_export_tmp.json'));
     await tempJson.writeAsString(jsonString);
 
-    // Final exports also carry a CSS-free, image-free HTML species report for
-    // import into a word processor (save as .docx/.odt). Scoped to the one
-    // project being exported.
+    // Final exports also carry, scoped to the one project being exported:
+    //   * a CSS-free, image-free HTML species report for a word processor, and
+    //   * a flat, one-row-per-record CSV for a spreadsheet (Excel) to pivot.
     File? tempHtml;
+    File? tempXlsx;
     if (isFinal) {
       final html = buildSpeciesReportHtml(
         projects: exportProjects,
@@ -279,6 +280,32 @@ class BackupService {
       tempHtml =
           File(p.join(tempDir.path, '_plotdata_species_report_tmp.html'));
       await tempHtml.writeAsString(html);
+
+      // The taxonomy extras (common name, family, status, weed) live on
+      // sc_species_list, not on the record, so load the project's species rows
+      // (assigned list + its overflow) keyed by full_name for the spreadsheet
+      // columns.
+      final proj = exportProjects.isNotEmpty ? exportProjects.first : null;
+      final speciesRows = proj == null
+          ? const <Map<String, dynamic>>[]
+          : await db.query('sc_species_list',
+              where: 'deleted_at IS NULL AND (list_id = ? OR project_id = ?)',
+              whereArgs: [proj['species_list_id'], proj['id']]);
+      final speciesByFullName = <String, Map<String, dynamic>>{};
+      for (final r in speciesRows) {
+        final fn = r['full_name'] as String?;
+        if (fn != null) speciesByFullName.putIfAbsent(fn, () => r);
+      }
+
+      final xlsxBytes = buildRecordsXlsx(
+        projects: exportProjects,
+        plotsByProject: plotsByProject,
+        recordsByPlot: recordsByPlot,
+        defsByFieldSet: defsByFieldSet,
+        speciesByFullName: speciesByFullName,
+      );
+      tempXlsx = File(p.join(tempDir.path, '_plotdata_records_tmp.xlsx'));
+      await tempXlsx.writeAsBytes(xlsxBytes);
     }
 
     final encoder = ZipFileEncoder();
@@ -287,6 +314,9 @@ class BackupService {
       await encoder.addFile(tempJson, 'backup.json');
       if (tempHtml != null) {
         await encoder.addFile(tempHtml, 'species_report.html');
+      }
+      if (tempXlsx != null) {
+        await encoder.addFile(tempXlsx, 'records.xlsx');
       }
       for (final ph in recordPhotos) {
         if (!projectRecordIds.contains(ph['record_id'] as int)) continue;
@@ -309,6 +339,9 @@ class BackupService {
       try { await tempJson.delete(); } catch (_) {}
       if (tempHtml != null) {
         try { await tempHtml.delete(); } catch (_) {}
+      }
+      if (tempXlsx != null) {
+        try { await tempXlsx.delete(); } catch (_) {}
       }
     }
 
@@ -419,6 +452,164 @@ class BackupService {
       ..writeln('</html>');
     return b.toString();
   }
+
+  /// Builds a flat, one-row-per-record `.xlsx` workbook (sheet "Records") for a
+  /// spreadsheet to pivot. Each row repeats its project/site context; the
+  /// project's field-set fields become their own columns. Cells are typed — text
+  /// stays text (so site codes like "001" keep their leading zeros) and the
+  /// coordinates are numbers. Live (non-deleted) records only, ordered by site
+  /// then scientific name. The file is assembled as raw OOXML zipped with the
+  /// `archive` package (an xlsx is just a zip of XML), so no spreadsheet
+  /// dependency is needed.
+  static List<int> buildRecordsXlsx({
+    required List<Map<String, dynamic>> projects,
+    required Map<int, List<Map<String, dynamic>>> plotsByProject,
+    required Map<int, List<Map<String, dynamic>>> recordsByPlot,
+    required Map<int, List<CustomFieldDef>> defsByFieldSet,
+    required Map<String, Map<String, dynamic>> speciesByFullName,
+  }) {
+    final liveProjects =
+        projects.where((proj) => proj['deleted_at'] == null).toList();
+
+    // The field set comes from the (single) exported project, so the custom
+    // columns are stable for the whole sheet.
+    final fieldSetId = liveProjects.isNotEmpty
+        ? liveProjects.first['field_set_id'] as int?
+        : null;
+    final defs = fieldSetId == null
+        ? const <CustomFieldDef>[]
+        : (defsByFieldSet[fieldSetId] ?? const <CustomFieldDef>[]);
+
+    final header = <Object?>[
+      'Project', 'Site', 'Surveyor', 'Survey date', 'Latitude', 'Longitude',
+      'Genus', 'Species', 'Scientific name', 'Common name', 'Family',
+      'National status', 'State status', 'Weed category',
+      'Name confidence', 'Specimen collected', 'Notes', 'Recorded at',
+      ...defs.map((d) => d.fieldLabel),
+    ];
+
+    final rowsXml = StringBuffer();
+    var rowNum = 1;
+    rowsXml.write(_xlsxRow(rowNum++, header));
+
+    for (final proj in liveProjects) {
+      final projectId = proj['id'] as int;
+      final projectName = proj['project_name'] as String? ?? '';
+      final sites = (plotsByProject[projectId] ?? const [])
+          .where((s) => s['deleted_at'] == null)
+          .toList()
+        ..sort((a, b) => (a['site_number'] as String? ?? '')
+            .toLowerCase()
+            .compareTo((b['site_number'] as String? ?? '').toLowerCase()));
+      for (final site in sites) {
+        final plotId = site['id'] as int;
+        final records = (recordsByPlot[plotId] ?? const [])
+            .where((r) => r['deleted_at'] == null)
+            .toList()
+          ..sort((a, b) => (a['full_name'] as String? ?? '')
+              .toLowerCase()
+              .compareTo((b['full_name'] as String? ?? '').toLowerCase()));
+        for (final rec in records) {
+          final fullName = rec['full_name'] as String? ?? '';
+          final sp = speciesByFullName[fullName];
+          final values =
+              _parseCustomValues(rec['custom_values_json'] as String?);
+          final cells = <Object?>[
+            projectName,
+            site['site_number'] as String? ?? '',
+            site['surveyor'] as String? ?? '',
+            site['survey_date'] as String? ?? '',
+            _round6(site['latitude'] as num?),
+            _round6(site['longitude'] as num?),
+            rec['genus'] as String? ?? '',
+            rec['species_epithet'] as String? ?? '',
+            fullName,
+            sp?['common_name'] as String? ?? '',
+            sp?['family'] as String? ?? '',
+            sp?['national_status'] as String? ?? '',
+            sp?['state_status'] as String? ?? '',
+            sp?['weed_category'] as String? ?? '',
+            rec['name_confidence'] as String? ?? '',
+            (rec['specimen_collected'] as int?) == 1 ? 'Yes' : 'No',
+            rec['notes'] as String? ?? '',
+            rec['created_at'] as String? ?? '',
+            ...defs.map((d) => values[d.fieldName] ?? ''),
+          ];
+          rowsXml.write(_xlsxRow(rowNum++, cells));
+        }
+      }
+    }
+
+    final sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetData>$rowsXml</sheetData></worksheet>';
+
+    final archive = Archive()
+      ..addFile(ArchiveFile.string('[Content_Types].xml',
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+          '<Default Extension="xml" ContentType="application/xml"/>'
+          '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+          '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+          '</Types>'))
+      ..addFile(ArchiveFile.string('_rels/.rels',
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+          '</Relationships>'))
+      ..addFile(ArchiveFile.string('xl/workbook.xml',
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+          '<sheets><sheet name="Records" sheetId="1" r:id="rId1"/></sheets></workbook>'))
+      ..addFile(ArchiveFile.string('xl/_rels/workbook.xml.rels',
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+          '</Relationships>'))
+      ..addFile(ArchiveFile.string('xl/worksheets/sheet1.xml', sheetXml));
+
+    return ZipEncoder().encode(archive);
+  }
+
+  /// One `<row>` of typed cells. String → inline text (kept as text so codes
+  /// like "001" don't become numbers); num → numeric; null/empty → skipped.
+  static String _xlsxRow(int rowNum, List<Object?> cells) {
+    final b = StringBuffer('<row r="$rowNum">');
+    for (var c = 0; c < cells.length; c++) {
+      final v = cells[c];
+      final ref = '${_colLetter(c)}$rowNum';
+      if (v is num) {
+        b.write('<c r="$ref"><v>$v</v></c>');
+      } else if (v is String && v.isNotEmpty) {
+        b.write('<c r="$ref" t="inlineStr"><is><t xml:space="preserve">'
+            '${_xmlEscape(v)}</t></is></c>');
+      }
+    }
+    b.write('</row>');
+    return b.toString();
+  }
+
+  /// 0-based column index → spreadsheet column letters (0→A, 25→Z, 26→AA).
+  static String _colLetter(int index) {
+    var n = index + 1;
+    var s = '';
+    while (n > 0) {
+      final rem = (n - 1) % 26;
+      s = '${String.fromCharCode(65 + rem)}$s';
+      n = (n - 1) ~/ 26;
+    }
+    return s;
+  }
+
+  /// XML-escapes text and strips characters illegal in XML 1.0 (so a stray
+  /// control byte in a note can never corrupt the workbook).
+  static String _xmlEscape(String s) => s
+      .replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]'), '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
 
   static String _escapeHtml(String s) => s
       .replaceAll('&', '&amp;')

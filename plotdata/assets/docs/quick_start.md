@@ -1,6 +1,6 @@
 # PlotData — Quick Start Guide
 
-**Version:** 0.2.11
+**Version:** 0.2.12
 **Platform:** Android
 **Last updated:** 2026-06-18
 

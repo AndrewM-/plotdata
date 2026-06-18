@@ -81,7 +81,6 @@ class _SiteDetailScreenState extends ConsumerState<SiteDetailScreen> {
   Widget build(BuildContext context) {
     final mode = ref.watch(speciesEntryModeProvider);
     final recordsAsync = ref.watch(plantRecordsProvider);
-    final recordCount = recordsAsync.valueOrNull?.length ?? 0;
 
     final siteNumber = _plot?.siteNumber ?? '…';
     final projectName = _project?.projectName ?? '';
@@ -104,18 +103,6 @@ class _SiteDetailScreenState extends ConsumerState<SiteDetailScreen> {
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Center(
-              child: Text(
-                '$recordCount record${recordCount == 1 ? '' : 's'}',
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: Colors.white),
-              ),
-            ),
-          ),
           IconButton(
             icon: Icon(
               _entryCollapsed

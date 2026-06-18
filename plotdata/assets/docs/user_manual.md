@@ -1,6 +1,6 @@
 # PlotData — User Manual
 
-**Version:** 0.2.11
+**Version:** 0.2.12
 **Platform:** Android
 **Last updated:** 2026-06-18
 
@@ -340,10 +340,12 @@ record and photo counts plus an estimated size.
 - **Create & Share Export** builds a ZIP and hands it to the Android share sheet
   (email, Drive, Files, Bluetooth, …). The ZIP holds `backup.json` (all of the
   project's data, including soft-deleted rows) and the project's photos.
-- **Final export** toggle — for a completed survey. It additionally bundles a
-  word-processor-ready **species report** (`species_report.html`) and prefixes
-  the filename `final_` instead of `progress_`. The filename also carries the
-  project name, so a folder of exports groups by project at a glance.
+- **Final export** toggle — for a completed survey. It additionally bundles two
+  ready-to-use reports — a word-processor **species report** (`species_report.html`)
+  and a **spreadsheet** (`records.xlsx`, one row per plant record, ready to open in
+  Excel and pivot) — and prefixes the filename `final_` instead of `progress_`. The
+  filename also carries the project name, so a folder of exports groups by project
+  at a glance.
 
 A size warning appears past ~25 MB (some mail servers reject large attachments —
 share via Drive or Files instead). Errors offer a **Copy details** button.
