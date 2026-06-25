@@ -29,15 +29,33 @@ class CustomFieldFormState extends State<CustomFieldForm> {
     _dropdownValues = {};
     for (final def in widget.defs) {
       if (def.fieldType == 'combo') {
-        _dropdownValues[def.fieldName] =
-            widget.initialValues?[def.fieldName] ?? '';
+        _dropdownValues[def.fieldName] = _seedValue(def);
       } else {
-        _controllers[def.fieldName] = TextEditingController(
-          text: widget.initialValues?[def.fieldName] ?? '',
-        );
+        _controllers[def.fieldName] =
+            TextEditingController(text: _seedValue(def));
         _controllers[def.fieldName]!.addListener(_notify);
       }
     }
+    // New record (no initial values supplied): the form may have pre-filled
+    // defaults the user hasn't touched, so push them up once after the first
+    // frame — otherwise an unedited default wouldn't be saved or duplicate-
+    // checked. Editing an existing record (initialValues != null) is untouched.
+    if (widget.initialValues == null &&
+        widget.defs.any((d) => (d.defaultValue ?? '').isNotEmpty)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notify();
+      });
+    }
+  }
+
+  /// The value a field starts with: for an existing record (initialValues
+  /// supplied) exactly what was saved; for a new record the field's configured
+  /// default, so defaults apply only to new records and never overwrite data.
+  String _seedValue(CustomFieldDef def) {
+    if (widget.initialValues != null) {
+      return widget.initialValues![def.fieldName] ?? '';
+    }
+    return def.defaultValue ?? '';
   }
 
   void _notify() => widget.onChanged(_currentValues());

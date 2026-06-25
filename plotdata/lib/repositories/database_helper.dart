@@ -6,7 +6,7 @@ import '../services/app_info.dart';
 
 /// Single source of truth for the schema version: written to sc_metadata by
 /// [DatabaseHelper.createSchema] / migrations and shown on the About screen.
-const int kSchemaVersion = 14;
+const int kSchemaVersion = 15;
 
 class DatabaseWriteException implements Exception {
   final String message;
@@ -180,6 +180,11 @@ class DatabaseHelper {
     // is used. Both additive and nullable.
     await _addColumnIfMissing(db, 'sc_plots', 'latitude', 'REAL');
     await _addColumnIfMissing(db, 'sc_plots', 'longitude', 'REAL');
+    // Schema v15: optional per-field default value. Pre-fills the field on a
+    // *new* plant record (a sensible default such as a trace cover-abundance
+    // satisfies a mandatory field without typing); never alters existing
+    // records. Stored as text like every custom value. Additive and nullable.
+    await _addColumnIfMissing(db, 'sc_custom_field_defs', 'default_value', 'TEXT');
     await db.insert(
       'sc_metadata',
       {'key': 'schema_version', 'value': '$kSchemaVersion'},

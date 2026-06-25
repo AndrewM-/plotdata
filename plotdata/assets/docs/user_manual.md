@@ -13,16 +13,12 @@ Use the **Contents** button (top-right of this screen) to jump to any heading.
 
 ## 1. What PlotData is for
 
-PlotData (SMASH Companion Mobile) records **plant species observations within
-survey plots**. It is the field companion to SMASH Digital Mapper and ArcGIS
-FieldMaps, which capture the *spatial* plot outline and attributes; PlotData
-captures the *species-level* data those tools cannot.
+PlotData records **plant species observations within survey plots**. It is the field companion to ArcGIS FieldMaps, Qfield or SMASH, which capture the *spatial* plot outline and attributes; 
+
+PlotData captures the *species-level* data those tools cannot. Other teams record species lists on paper, use toughbooks with MS-Excel or use ESRI Survey123.  All of these other ways of collecting species data are slow and fragile.
 
 All data lives in a single **`.scdb` file** — a SQLite database you keep on the
-device. A file holds one or more **projects**; each project holds **sites**
-(plots); each site holds **plant records**; records and sites can carry
-**photos**. You can build a file entirely on the device, or prepare one on the
-desktop and transfer it across.
+device or a geek can recover in an emergency (try that with an ESRI system). A file holds one or more **projects**; each project holds **sites** (plots); each site holds **plant records**; records and sites can have **photos**. 
 
 ```
 .scdb file
@@ -64,11 +60,11 @@ The first screen is the **File Hub**. From here you:
 
 **Overflow menu (⋮, top-right):**
 
-| Item | What it does |
-|---|---|
-| **Species lists** | Manage the named species lists in the open file ([§10](#10-species-lists-import--management)). |
+| Item                        | What it does                                                                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Species lists**           | Manage the named species lists in the open file ([§10](#10-species-lists-import--management)).                                         |
 | **Name-confidence options** | Edit the identification-confidence vocabulary ([§11.2](#112-name-confidence-options)). Works with no file open — the list is app-wide. |
-| **About** | Version, storage status, database compaction, crash log, licence, and this manual. |
+| **About**                   | Version, storage status, database compaction, crash log, licence, and this manual.                                                     |
 
 **If a file will not open**, PlotData explains why: an incompatible schema
 version, or a file with no species list. Pick another file or re-prepare it.
@@ -83,6 +79,8 @@ The **Projects** screen lists every project in the open file (the filename is
 shown under the title). Each row shows the project name, its plot source system,
 the source filename if set, and plot/record counts.
 
+**PlotData** is not a mobile GIS system like ESRI FieldMaps or Qfield.  It does not show you where you are or record your tracks, it only gathers species lists for a place.  It is meant to be used with a mobile GIS and that is why you should enter the name of the GIS project.
+
 - **Tap** a project to open its sites.
 - **+** (bottom-right) creates a new project.
 - **Long-press** a project for **Edit** or **Delete**. Deleting warns how many
@@ -96,14 +94,14 @@ the source filename if set, and plot/record counts.
 
 ![New project](images/project_entry.png)
 
-| Field | Required | Notes |
-|---|---|---|
-| Project name | Yes | Max 100 characters. |
-| Plot source system | Yes | SMASH, FieldMaps, or Other. |
-| Plot source filename | No | The expected `.gpap`/source file — helps desktop merge verification. |
-| **Species list** | No | The named species list this project searches ([§10](#10-species-lists-import--management)). "(none)" until assigned. |
-| **Field set** | No | The custom fields recorded against each plant ([§11.1](#111-field-sets-reusable-custom-field-schemes)). |
-| Notes | No | Free text. |
+| Field                | Required | Notes                                                                                                                |
+| -------------------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
+| Project name         | Yes      | Max 100 characters.                                                                                                  |
+| Plot source system   | Yes      | SMASH, FieldMaps, or Other.                                                                                          |
+| Plot source filename | No       | The expected `.gpap`/source file — helps desktop merge verification.                                                 |
+| **Species list**     | No       | The named species list this project searches ([§10](#10-species-lists-import--management)). "(none)" until assigned. |
+| **Field set**        | No       | The custom fields recorded against each plant ([§11.1](#111-field-sets-reusable-custom-field-schemes)).              |
+| Notes                | No       | Free text.                                                                                                           |
 
 The **Species list** and **Field set** pickers each open a chooser listing the
 available items with counts, a **(none)** option to clear, and a shortcut to
@@ -131,12 +129,12 @@ each showing site number, survey date, surveyor and record count.
 
 ![New site](images/site_entry.png)
 
-| Field | Required | Notes |
-|---|---|---|
-| Site number | Yes | Unique **within this project**. Trimmed, max 50 chars. A voice-input button is available. |
-| Surveyor | No | Pre-filled from your last entry. |
-| Survey date | No | Date picker, defaults to today. |
-| Notes | No | Free text. |
+| Field       | Required | Notes                                                                                     |
+| ----------- | -------- | ----------------------------------------------------------------------------------------- |
+| Site number | Yes      | Unique **within this project**. Trimmed, max 50 chars. A voice-input button is available. |
+| Surveyor    | No       | Pre-filled from your last entry.                                                          |
+| Survey date | No       | Date picker, defaults to today.                                                           |
+| Notes       | No       | Free text.                                                                                |
 
 - **Session chips:** site numbers you have entered this session appear as chips
   above the field — tap one to copy it in (handy when the same number recurs
@@ -146,7 +144,7 @@ each showing site number, survey date, surveyor and record count.
 
 ---
 
-## 5. Recording plants — the Site Detail screen
+## 5. Recording plants — the Species List screen
 
 ![Site Detail](images/site_detail_modeb.png)
 
@@ -158,12 +156,12 @@ This is where you spend most field time. It has three zones, top to bottom:
 
 **App-bar buttons:**
 
-| Icon | Action |
-|---|---|
-| Full-screen | Opens the [big site-number display](#7-the-full-screen-site-display) for reading aloud / cross-checking with SMASH. |
-| 🔍 recall | Opens the [Scientific-name recall sheet](#6-the-scientific-name-recall-sheet). |
-| ⚙ settings | Switches species-entry mode (two-dropdown ⇄ single-box). |
-| ⌄ / ⌃ collapse | Hides the entry panel and expands the records list to fill the screen. |
+| Icon           | Action                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Full-screen    | Opens the [big site-number display](#7-the-full-screen-site-display) for reading aloud / cross-checking with SMASH. |
+| 🔍 recall      | Opens the [Scientific-name recall sheet](#6-the-scientific-name-recall-sheet).                                      |
+| ⚙ settings     | Switches species-entry mode (two-dropdown ⇄ single-box).                                                            |
+| ⌄ / ⌃ collapse | Hides the entry panel and expands the records list to fill the screen.                                              |
 
 **Plant record rows** show the scientific name (italic), a compact subtitle, a
 specimen-collected marker if set, and the entry time. **Tap a row** to open its
@@ -187,7 +185,6 @@ Best when working through a large genus.
 3. The full name appears as a read-only confirmation, then any **field-set
    fields** to fill.
 4. **Add record** saves and clears.
-
 - **Genus-only ID:** leave the species blank to record just the genus.
 - **`sp.` / `spp.`:** the species list always offers these two shorthand entries
   (an unidentified species / several species), so repeat sightings of the same
@@ -196,6 +193,10 @@ Best when working through a large genus.
 ### 5.2 Mode B — single-box search
 
 ![Single-box search](images/species_search_sections.png)
+
+A - switches between 
+
+
 
 Best when you know the name or a distinctive fragment.
 
@@ -209,10 +210,10 @@ Best when you know the name or a distinctive fragment.
 
 **Match mode (⚙ in the search box):** choose how typed text matches —
 
-| Mode | "euc sal" finds | "euc" finds |
-|---|---|---|
-| **Contains** (default) | *Eucalyptus saligna* | *Eucalyptus*, *Leucopogon*, … (anywhere) |
-| **Starts with** | *Eucalyptus saligna* | *Eucalyptus …* only (anchored to the genus) |
+| Mode                   | "euc sal" finds      | "euc" finds                                 |
+| ---------------------- | -------------------- | ------------------------------------------- |
+| **Contains** (default) | *Eucalyptus saligna* | *Eucalyptus*, *Leucopogon*, … (anywhere)    |
+| **Starts with**        | *Eucalyptus saligna* | *Eucalyptus …* only (anchored to the genus) |
 
 ![Match-mode menu](images/match_mode_menu.png)
 
@@ -420,9 +421,17 @@ A **field set** is a named group of custom fields (e.g. Braun-Blanquet
 cover-abundance, BAM) assigned to a project so every plant is recorded against the
 same fields. Build a set by hand, or **import** one from a JSON **lookup file** in
 `Internal storage/plotdata/lookups/` (app-bar **Import from JSON**). Each field has
-a label, a type (text / integer / double / combo) and, for combos, a list of
-suggested values.
+a label, a type (text / integer / double / combo), an optional **default value**,
+and, for combos, a list of suggested values.
 
+- **Edit a field** by tapping (or long-pressing) it. You can change the label,
+  type, options, default and mandatory flag; values already recorded against the
+  field are preserved.
+- **Default value** pre-fills the field on **new** records only — handy for a
+  value you enter most of the time (e.g. a trace cover-abundance such as `0.01`
+  for a negligible seedling, which also satisfies a mandatory field with no
+  typing). It never changes existing records; override it whenever the real value
+  differs.
 - **Importing onto an existing name** offers **Replace** (in place — projects stay
   linked and existing values survive) or **Rename** (import as a new set).
 - **Export to JSON** (a set's long-press menu) writes the set back to the lookups
@@ -470,12 +479,12 @@ the open file, and:
 
 ### Common messages
 
-| Message | Meaning / fix |
-|---|---|
-| *Incompatible version* | The file's schema is too old/new — re-prepare it. |
-| *This file contains no species list* | Import a species list before recording ([§10](#10-species-lists-import--management)). |
-| *This site number already exists in this project* | Use a different number, or tap a session chip. |
-| *Could not save — device storage may be full* | Free up space; details can be copied. |
+| Message                                           | Meaning / fix                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| *Incompatible version*                            | The file's schema is too old/new — re-prepare it.                                     |
+| *This file contains no species list*              | Import a species list before recording ([§10](#10-species-lists-import--management)). |
+| *This site number already exists in this project* | Use a different number, or tap a session chip.                                        |
+| *Could not save — device storage may be full*     | Free up space; details can be copied.                                                 |
 
 ---
 

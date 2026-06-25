@@ -183,14 +183,14 @@ void main() {
     await testDb.dispose();
   });
 
-  test('opening a v11 file adds the v12+v13+v14 columns and lands on schema_version 14',
+  test('opening a v11 file adds the v12+v13+v14+v15 columns and lands on schema_version 15',
       () async {
     final db = await DatabaseHelper.instance.database;
 
     final versionRows = await db.query('sc_metadata',
         where: "key = 'schema_version'", limit: 1);
-    expect(versionRows.single['value'], '14');
-    expect(kSchemaVersion, 14);
+    expect(versionRows.single['value'], '15');
+    expect(kSchemaVersion, 15);
 
     final cols = (await db.rawQuery('PRAGMA table_info(sc_species_list)'))
         .map((r) => r['name'] as String)
@@ -212,6 +212,13 @@ void main() {
         .toSet();
     expect(plotCols, containsAll({'latitude', 'longitude'}));
 
+    // v15: sc_custom_field_defs gained default_value.
+    final defCols =
+        (await db.rawQuery('PRAGMA table_info(sc_custom_field_defs)'))
+            .map((r) => r['name'] as String)
+            .toSet();
+    expect(defCols, contains('default_value'));
+
     // The pre-existing row survived and the new columns default to null.
     final row = (await db.query('sc_species_list',
             where: 'full_name = ?', whereArgs: ['Themeda triandra']))
@@ -231,7 +238,7 @@ void main() {
     final db = await DatabaseHelper.instance.database;
     final versionRows = await db.query('sc_metadata',
         where: "key = 'schema_version'", limit: 1);
-    expect(versionRows.single['value'], '14');
+    expect(versionRows.single['value'], '15');
     final cols = (await db.rawQuery('PRAGMA table_info(sc_species_list)'))
         .map((r) => r['name'] as String)
         .toSet();

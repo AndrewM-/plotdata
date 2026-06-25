@@ -77,6 +77,7 @@ class FieldSetRepository {
     List<String>? comboItems,
     required bool isMandatory,
     required int displayOrder,
+    String? defaultValue,
   }) async {
     final db = await DatabaseHelper.instance.database;
     try {
@@ -88,6 +89,7 @@ class FieldSetRepository {
         'combo_items': comboItems != null ? jsonEncode(comboItems) : null,
         'is_mandatory': isMandatory ? 1 : 0,
         'display_order': displayOrder,
+        'default_value': defaultValue,
       });
     } on DatabaseException catch (e, st) {
       await CrashLogService.instance.logError('addFieldDef', e, st);
@@ -122,11 +124,47 @@ class FieldSetRepository {
             'combo_items': f.items != null ? jsonEncode(f.items) : null,
             'is_mandatory': f.mandatory ? 1 : 0,
             'display_order': i,
+            'default_value': f.defaultValue,
           });
         }
       });
     } on DatabaseException catch (e, st) {
       await CrashLogService.instance.logError('replaceFieldSetDefs', e, st);
+      throw DatabaseWriteException(e.toString());
+    }
+    DatabaseChangeNotifier.instance.notify();
+  }
+
+  /// Updates an existing field def's editable attributes. The `field_name`
+  /// (slug) is intentionally *not* changed: record values live in each plant
+  /// record's `custom_values_json` keyed by `field_name`, so re-keying would
+  /// orphan existing data. Label/type/combo-items/mandatory are all UI-only
+  /// concerns (the stored value is always a string), so editing them leaves
+  /// existing values untouched.
+  Future<void> updateFieldDef({
+    required int defId,
+    required String fieldLabel,
+    required String fieldType,
+    List<String>? comboItems,
+    required bool isMandatory,
+    String? defaultValue,
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+    try {
+      await db.update(
+        'sc_custom_field_defs',
+        {
+          'field_label': fieldLabel,
+          'field_type': fieldType,
+          'combo_items': comboItems != null ? jsonEncode(comboItems) : null,
+          'is_mandatory': isMandatory ? 1 : 0,
+          'default_value': defaultValue,
+        },
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [defId],
+      );
+    } on DatabaseException catch (e, st) {
+      await CrashLogService.instance.logError('updateFieldDef', e, st);
       throw DatabaseWriteException(e.toString());
     }
     DatabaseChangeNotifier.instance.notify();

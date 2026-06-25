@@ -9,6 +9,11 @@ class CustomFieldDef {
   final bool isMandatory;
   final int displayOrder;
 
+  /// Optional value pre-filled into this field when a *new* record is created
+  /// (e.g. a trace cover-abundance for negligible seedlings). Never applied to
+  /// existing records. Null or empty means no default.
+  final String? defaultValue;
+
   const CustomFieldDef({
     this.id,
     required this.fieldName,
@@ -17,6 +22,7 @@ class CustomFieldDef {
     this.comboItems,
     required this.isMandatory,
     required this.displayOrder,
+    this.defaultValue,
   });
 
   factory CustomFieldDef.fromMap(Map<String, dynamic> map) {
@@ -33,6 +39,7 @@ class CustomFieldDef {
       comboItems: comboItems,
       isMandatory: (map['is_mandatory'] as int) == 1,
       displayOrder: map['display_order'] as int,
+      defaultValue: map['default_value'] as String?,
     );
   }
 }

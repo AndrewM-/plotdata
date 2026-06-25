@@ -118,6 +118,39 @@ void main() {
       expect(parsed.fields[1].type, 'text');
       expect(parsed.fields[1].mandatory, isFalse);
     });
+
+    test('preserves a field default value through build then parse', () {
+      final defs = [
+        const CustomFieldDef(
+          fieldName: 'cover',
+          fieldLabel: 'Cover',
+          fieldType: 'double',
+          isMandatory: true,
+          displayOrder: 0,
+          defaultValue: '0.01',
+        ),
+        const CustomFieldDef(
+          fieldName: 'notes',
+          fieldLabel: 'Notes',
+          fieldType: 'text',
+          isMandatory: false,
+          displayOrder: 1,
+        ),
+      ];
+      final json = FieldSetLookupService.buildFieldSetJson('My Set', defs);
+      final parsed = FieldSetLookupService.parseFieldSetJson(json);
+
+      expect(parsed.fields[0].defaultValue, '0.01');
+      // A field with no default omits the key and parses back as null.
+      expect(parsed.fields[1].defaultValue, isNull);
+    });
+
+    test('rejects a non-string default', () {
+      const json = '{"name":"S","fields":[{"label":"Cover","type":"double",'
+          '"default":3}]}';
+      expect(() => FieldSetLookupService.parseFieldSetJson(json),
+          throwsFormatException);
+    });
   });
 
   group('slugifyFieldName', () {

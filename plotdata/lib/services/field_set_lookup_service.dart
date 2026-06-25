@@ -8,12 +8,14 @@ class ParsedFieldDef {
   final String type;
   final bool mandatory;
   final List<String>? items;
+  final String? defaultValue;
 
   const ParsedFieldDef({
     required this.label,
     required this.type,
     required this.mandatory,
     this.items,
+    this.defaultValue,
   });
 
   /// The slug used as the storage key (`field_name`) for this field.
@@ -104,6 +106,12 @@ class FieldSetLookupService {
       }
       final mandatory = rawMandatory as bool? ?? false;
 
+      final rawDefault = raw['default'];
+      if (rawDefault != null && rawDefault is! String) {
+        throw FormatException('Field "$label" has a non-string "default".');
+      }
+      final defaultValue = (rawDefault as String?)?.trim();
+
       List<String>? items;
       if (type == 'combo') {
         final rawItems = raw['items'];
@@ -130,6 +138,7 @@ class FieldSetLookupService {
         type: type,
         mandatory: mandatory,
         items: items,
+        defaultValue: (defaultValue?.isEmpty ?? true) ? null : defaultValue,
       ));
     }
 
@@ -146,6 +155,7 @@ class FieldSetLookupService {
               'mandatory': d.isMandatory,
               if (d.fieldType == 'combo')
                 'items': d.comboItems ?? const <String>[],
+              if ((d.defaultValue ?? '').isNotEmpty) 'default': d.defaultValue,
             })
         .toList();
     return const JsonEncoder.withIndent('  ')

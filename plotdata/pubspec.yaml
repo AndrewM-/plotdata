@@ -2,7 +2,7 @@ name: plotdata
 description: "SMASH Companion Mobile — Plant Plot Manager"
 publish_to: 'none'
 
-version: 0.2.12+37
+version: 0.2.13+38
 
 environment:
   sdk: ^3.12.1

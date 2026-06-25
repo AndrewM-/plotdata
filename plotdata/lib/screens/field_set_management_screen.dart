@@ -180,6 +180,7 @@ class _FieldSetManagementScreenState extends State<FieldSetManagementScreen> {
         comboItems: f.items,
         isMandatory: f.mandatory,
         displayOrder: i,
+        defaultValue: f.defaultValue,
       );
     }
   }
@@ -360,6 +361,34 @@ class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
         comboItems: result.comboItems,
         isMandatory: result.isMandatory,
         displayOrder: _defs.length,
+        defaultValue: result.defaultValue,
+      );
+      _load();
+    } on DatabaseWriteException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  /// Edits an existing field. The slug (`field_name`) is preserved, so values
+  /// already recorded against this field survive — only the label, type, combo
+  /// options and mandatory flag change.
+  Future<void> _editDef(CustomFieldDef def) async {
+    final result = await showDialog<_FieldDefInput>(
+      context: context,
+      builder: (ctx) => _AddFieldDefDialog(existing: def),
+    );
+    if (result == null) return;
+    try {
+      await FieldSetRepository.instance.updateFieldDef(
+        defId: def.id!,
+        fieldLabel: result.fieldLabel,
+        fieldType: result.fieldType,
+        comboItems: result.comboItems,
+        isMandatory: result.isMandatory,
+        defaultValue: result.defaultValue,
       );
       _load();
     } on DatabaseWriteException catch (e) {
@@ -427,6 +456,8 @@ class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
                         '${def.fieldType}${def.isMandatory ? ' · required' : ''}',
                         style: const TextStyle(fontSize: 12),
                       ),
+                      onTap: () => _editDef(def),
+                      onLongPress: () => _editDef(def),
                       trailing: IconButton(
                         icon: const Icon(Icons.remove_circle_outline, size: 20),
                         tooltip: 'Remove field',
@@ -447,6 +478,7 @@ class _FieldDefInput {
   final String fieldType;
   final List<String>? comboItems;
   final bool isMandatory;
+  final String? defaultValue;
 
   const _FieldDefInput({
     required this.fieldName,
@@ -454,23 +486,32 @@ class _FieldDefInput {
     required this.fieldType,
     this.comboItems,
     required this.isMandatory,
+    this.defaultValue,
   });
 }
 
 class _AddFieldDefDialog extends StatefulWidget {
-  const _AddFieldDefDialog();
+  /// When non-null, the dialog opens in *edit* mode seeded with this def's
+  /// values. The field's `field_name` (storage key) is never changed by an
+  /// edit, so existing record values are preserved.
+  final CustomFieldDef? existing;
+
+  const _AddFieldDefDialog({this.existing});
 
   @override
   State<_AddFieldDefDialog> createState() => _AddFieldDefDialogState();
 }
 
 class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
-  final _labelController = TextEditingController();
-  final _comboController = TextEditingController();
-  String _fieldType = 'text';
-  bool _isMandatory = false;
+  late final TextEditingController _labelController;
+  late final TextEditingController _comboController;
+  late final TextEditingController _defaultController;
+  late String _fieldType;
+  late bool _isMandatory;
 
   static const _types = ['text', 'integer', 'double', 'combo'];
+
+  bool get _isEdit => widget.existing != null;
 
   bool get _canAdd =>
       _labelController.text.trim().isNotEmpty &&
@@ -479,6 +520,14 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
   @override
   void initState() {
     super.initState();
+    final existing = widget.existing;
+    _labelController = TextEditingController(text: existing?.fieldLabel ?? '');
+    _comboController = TextEditingController(
+        text: existing?.comboItems?.join(', ') ?? '');
+    _defaultController =
+        TextEditingController(text: existing?.defaultValue ?? '');
+    _fieldType = existing?.fieldType ?? 'text';
+    _isMandatory = existing?.isMandatory ?? false;
     _labelController.addListener(() => setState(() {}));
     _comboController.addListener(() => setState(() {}));
   }
@@ -487,13 +536,14 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
   void dispose() {
     _labelController.dispose();
     _comboController.dispose();
+    _defaultController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add field'),
+      title: Text(_isEdit ? 'Edit field' : 'Add field'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -533,6 +583,16 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
                 ),
               ),
             ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _defaultController,
+              decoration: const InputDecoration(
+                labelText: 'Default value',
+                helperText: 'Pre-filled on new records only',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
             const SizedBox(height: 8),
             CheckboxListTile(
               value: _isMandatory,
@@ -560,16 +620,18 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
                           .where((s) => s.isNotEmpty)
                           .toList()
                       : null;
+                  final defaultValue = _defaultController.text.trim();
                   Navigator.of(context).pop(_FieldDefInput(
                     fieldName: FieldSetLookupService.slugifyFieldName(label),
                     fieldLabel: label,
                     fieldType: _fieldType,
                     comboItems: comboItems,
                     isMandatory: _isMandatory,
+                    defaultValue: defaultValue.isEmpty ? null : defaultValue,
                   ));
                 }
               : null,
-          child: const Text('Add'),
+          child: Text(_isEdit ? 'Save' : 'Add'),
         ),
       ],
     );

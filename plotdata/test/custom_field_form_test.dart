@@ -60,4 +60,59 @@ void main() {
     expect(find.text('~30'), findsOneWidget);
     expect(key.currentState!.validate(), isTrue);
   });
+
+  CustomFieldDef doubleDef({String? defaultValue, bool mandatory = false}) =>
+      CustomFieldDef(
+        fieldName: 'cover',
+        fieldLabel: 'Cover',
+        fieldType: 'double',
+        isMandatory: mandatory,
+        displayOrder: 0,
+        defaultValue: defaultValue,
+      );
+
+  testWidgets('new record pre-fills the default and emits it via onChanged',
+      (tester) async {
+    final key = GlobalKey<CustomFieldFormState>();
+    Map<String, String>? emitted;
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: CustomFieldForm(
+          key: key,
+          // No initialValues => new record, so the default applies.
+          defs: [doubleDef(defaultValue: '0.01', mandatory: true)],
+          onChanged: (v) => emitted = v,
+        ),
+      ),
+    ));
+    await tester.pump(); // run the post-frame seed callback
+
+    expect(find.text('0.01'), findsOneWidget);
+    // The unedited default is pushed up so it is saved / duplicate-checked, and
+    // it satisfies the mandatory requirement without any typing.
+    expect(emitted?['cover'], '0.01');
+    expect(key.currentState!.validate(), isTrue);
+  });
+
+  testWidgets('editing an existing record ignores the field default',
+      (tester) async {
+    final key = GlobalKey<CustomFieldFormState>();
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: CustomFieldForm(
+          key: key,
+          defs: [doubleDef(defaultValue: '0.01')],
+          // An existing record whose value for this field is blank stays blank:
+          // a default must never rewrite saved data.
+          initialValues: const {'cover': ''},
+          onChanged: (_) {},
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(find.text('0.01'), findsNothing);
+  });
 }
