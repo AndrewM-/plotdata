@@ -1,6 +1,6 @@
 # PlotData
 
-**SMASH Companion Mobile — a field app for recording plant species in survey plots.**
+**PlotData — a field app for recording plant species in survey plots.**
 
 PlotData is an Android application for botanists and field surveyors. It captures
 the *species-level* observations made within a survey plot — the data that spatial
