@@ -12,6 +12,10 @@ class Plot {
   final double? latitude;
   final double? longitude;
 
+  /// When true, the field set's mandatory custom fields are not enforced for
+  /// this site, so it can be recorded as a bare species list or photo-only run.
+  final bool mandatorySuspended;
+
   const Plot({
     this.id,
     required this.projectId,
@@ -22,6 +26,7 @@ class Plot {
     this.createdAt = '',
     this.latitude,
     this.longitude,
+    this.mandatorySuspended = false,
   });
 
   factory Plot.fromMap(Map<String, dynamic> map) => Plot(
@@ -34,6 +39,7 @@ class Plot {
         createdAt: map['created_at'] as String,
         latitude: map['latitude'] as double?,
         longitude: map['longitude'] as double?,
+        mandatorySuspended: (map['mandatory_suspended'] as int? ?? 0) == 1,
       );
 
   Map<String, dynamic> toMap() => {
@@ -46,5 +52,6 @@ class Plot {
         'created_at': createdAt,
         'latitude': latitude,
         'longitude': longitude,
+        'mandatory_suspended': mandatorySuspended ? 1 : 0,
       };
 }

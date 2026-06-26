@@ -6,7 +6,7 @@ import '../services/app_info.dart';
 
 /// Single source of truth for the schema version: written to sc_metadata by
 /// [DatabaseHelper.createSchema] / migrations and shown on the About screen.
-const int kSchemaVersion = 15;
+const int kSchemaVersion = 16;
 
 class DatabaseWriteException implements Exception {
   final String message;
@@ -185,6 +185,12 @@ class DatabaseHelper {
     // satisfies a mandatory field without typing); never alters existing
     // records. Stored as text like every custom value. Additive and nullable.
     await _addColumnIfMissing(db, 'sc_custom_field_defs', 'default_value', 'TEXT');
+    // Schema v16: per-site suspension of mandatory custom fields. Lets a site be
+    // recorded as a bare species list (plants seen between plots) or a photo-only
+    // herbarium run, without satisfying the field set's mandatory fields.
+    // Additive; 0 = normal (fields required), 1 = suspended.
+    await _addColumnIfMissing(
+        db, 'sc_plots', 'mandatory_suspended', 'INTEGER NOT NULL DEFAULT 0');
     await db.insert(
       'sc_metadata',
       {'key': 'schema_version', 'value': '$kSchemaVersion'},

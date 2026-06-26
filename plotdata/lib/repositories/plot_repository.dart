@@ -53,6 +53,24 @@ class PlotRepository {
     DatabaseChangeNotifier.instance.notify();
   }
 
+  /// Toggles whether this site enforces the field set's mandatory custom fields.
+  /// Persisted so a bare-list / photo-only site stays that way across restarts.
+  Future<void> setMandatorySuspended(int plotId, bool suspended) async {
+    final db = await DatabaseHelper.instance.database;
+    try {
+      await db.update(
+        'sc_plots',
+        {'mandatory_suspended': suspended ? 1 : 0},
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [plotId],
+      );
+    } on DatabaseException catch (e, st) {
+      await CrashLogService.instance.logError('setMandatorySuspended', e, st);
+      throw DatabaseWriteException(e.toString());
+    }
+    DatabaseChangeNotifier.instance.notify();
+  }
+
   Future<void> deletePlot(int id) async {
     final db = await DatabaseHelper.instance.database;
     final now = DateTime.now().toUtc().toIso8601String();

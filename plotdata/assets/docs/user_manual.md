@@ -151,6 +151,8 @@ each showing site number, survey date, surveyor and record count.
 This is where you spend most field time. It has three zones, top to bottom:
 
 1. **Banner** — project name (small) and site number (large, high-contrast).
+   **Long-press the site number** to suspend / restore this site's mandatory
+   fields — see [§5.5](#55-suspending-mandatory-fields-bare-lists--photo-runs).
 2. **Species entry panel** — always visible; never scrolls away.
 3. **Plant records list** — everything recorded at this site, newest first.
 
@@ -245,6 +247,31 @@ species. Types: text, whole number, decimal, and **combo** (suggests preset
 values but accepts anything you type, e.g. `5+` or `~30`). Mandatory fields carry
 a red asterisk and block **Add record** until filled. Values are stored with the
 record and appear in the collapsed site view, on Record Detail, and in exports.
+
+A field with a **default value** arrives pre-filled on each new record (see
+[§11.1](#111-field-sets-reusable-custom-field-schemes)); pressing **Add record**
+stores that default even if you never touch the field. To record without any
+field data at all, see
+[§5.5](#55-suspending-mandatory-fields-bare-lists--photo-runs).
+
+### 5.5 Suspending mandatory fields (bare lists & photo runs)
+
+Sometimes you want a species list with **no field data** — a quick list of plants
+seen *between* plots, or a run of herbarium photos — without being stopped by the
+field set's mandatory fields.
+
+**Long-press the site number** in the banner to suspend mandatory fields for that
+site. While suspended:
+
+- the field-set fields **grey out** and become inactive, and **Add record** no
+  longer requires them;
+- records save with the **name (and any photos) only** — no custom field values;
+- the banner shows a **“Mandatory fields off”** note with a rule icon as a
+  reminder.
+
+The setting is **per site** and is **remembered** — it stays off (and the fields
+stay greyed) when you leave and reopen the site, until you long-press the site
+number again to restore it. Records you already saved are unaffected.
 
 ---
 

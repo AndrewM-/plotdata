@@ -7,11 +7,18 @@ class CustomFieldForm extends StatefulWidget {
   final Map<String, String>? initialValues;
   final void Function(Map<String, String>) onChanged;
 
+  /// When false the fields are greyed out and inactive: defaults are not seeded,
+  /// mandatory validation is skipped, and [values] is empty — used when a site
+  /// has its mandatory fields suspended. Only affects new-record entry; editing
+  /// an existing record (initialValues != null) leaves the saved values visible.
+  final bool fieldsActive;
+
   const CustomFieldForm({
     super.key,
     required this.defs,
     this.initialValues,
     required this.onChanged,
+    this.fieldsActive = true,
   });
 
   @override
@@ -51,11 +58,32 @@ class CustomFieldFormState extends State<CustomFieldForm> {
   /// The value a field starts with: for an existing record (initialValues
   /// supplied) exactly what was saved; for a new record the field's configured
   /// default, so defaults apply only to new records and never overwrite data.
+  /// A suspended (inactive) new-record form seeds blank — a bare record stores
+  /// no custom values.
   String _seedValue(CustomFieldDef def) {
     if (widget.initialValues != null) {
       return widget.initialValues![def.fieldName] ?? '';
     }
+    if (!widget.fieldsActive) return '';
     return def.defaultValue ?? '';
+  }
+
+  @override
+  void didUpdateWidget(CustomFieldForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Toggling suspension on the live site re-seeds every field: defaults return
+    // when reactivated, and blank out when suspended. (The fields are also
+    // disabled in build, so a suspended form can't be edited regardless.)
+    if (oldWidget.fieldsActive != widget.fieldsActive) {
+      for (final def in widget.defs) {
+        if (def.fieldType == 'combo') {
+          _dropdownValues[def.fieldName] = _seedValue(def);
+        } else {
+          _controllers[def.fieldName]?.text = _seedValue(def);
+        }
+      }
+      setState(_notify);
+    }
   }
 
   void _notify() => widget.onChanged(_currentValues());
@@ -72,7 +100,16 @@ class CustomFieldFormState extends State<CustomFieldForm> {
     return values;
   }
 
+  /// The form's current field values, including pre-filled defaults the user
+  /// hasn't touched. Read this at save time rather than relying on onChanged
+  /// having fired: defaults are seeded into the controllers immediately, but a
+  /// parent that resets its cached copy on a selection change (and reuses this
+  /// state via a GlobalKey) would otherwise save an empty map.
+  Map<String, String> get values => _currentValues();
+
   bool validate() {
+    // Suspended site: mandatory fields are not enforced.
+    if (!widget.fieldsActive) return true;
     for (final def in widget.defs) {
       if (def.isMandatory) {
         if ((_currentValues()[def.fieldName] ?? '').isEmpty) return false;
@@ -150,6 +187,7 @@ class CustomFieldFormState extends State<CustomFieldForm> {
         // as an option when it doesn't match, so a surveyor can record an ad-hoc
         // value (e.g. `5+`, `~30`) the scheme's list doesn't anticipate.
         child: DropdownSearch<String>(
+          enabled: widget.fieldsActive,
           selectedItem: current.isEmpty ? null : current,
           items: (filter, _) => comboSuggestions(items, filter),
           decoratorProps: DropDownDecoratorProps(
@@ -179,6 +217,7 @@ class CustomFieldFormState extends State<CustomFieldForm> {
       padding: const EdgeInsets.only(top: 8),
       child: TextField(
         controller: _controllers[def.fieldName],
+        enabled: widget.fieldsActive,
         decoration: InputDecoration(
           label: labelWidget,
           border: const OutlineInputBorder(),

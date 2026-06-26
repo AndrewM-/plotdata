@@ -29,7 +29,6 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
   String? _selectedGenus;
   List<Map<String, dynamic>> _speciesOptions = [];
   Map<String, dynamic>? _selectedSpecies;
-  Map<String, String> _customValues = {};
   bool _isSaving = false;
   String? _duplicateError;
 
@@ -52,7 +51,6 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
     ref.read(speciesEntrySeedProvider.notifier).state = null;
     _selectedGenus = seed.value;
     _selectedSpecies = null;
-    _customValues = {};
     _duplicateError = null;
     _loadSpeciesForGenus(seed.value);
   }
@@ -81,7 +79,6 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
       setState(() {
         _speciesOptions = List<Map<String, dynamic>>.from(species);
         _selectedSpecies = null;
-        _customValues = {};
       });
     }
   }
@@ -108,8 +105,14 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
 
       final fullName = speciesData['full_name'] as String;
 
+      // Read straight from the form so untouched defaults are saved even when a
+      // selection change has reset the cached _customValues (see
+      // CustomFieldFormState.values).
+      final values =
+          _formKey.currentState?.values ?? const <String, String>{};
+
       final isDuplicate = await PlantRecordRepository.instance
-          .findDuplicateRecord(widget.plotId, fullName, _customValues, defs);
+          .findDuplicateRecord(widget.plotId, fullName, values, defs);
       if (isDuplicate) {
         setState(() {
           _duplicateError = '"$fullName" is already recorded with these values';
@@ -118,8 +121,7 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
         return;
       }
 
-      final customValuesJson =
-          defs.isEmpty ? null : jsonEncode(_customValues);
+      final customValuesJson = defs.isEmpty ? null : jsonEncode(values);
 
       await PlantRecordRepository.instance.insertPlantRecord(
         PlantRecord(
@@ -135,7 +137,6 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
         _selectedGenus = null;
         _selectedSpecies = null;
         _speciesOptions = [];
-        _customValues = {};
         _duplicateError = null;
       });
       _loadGenera();
@@ -182,6 +183,7 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
 
     final projectId = ref.watch(currentProjectProvider) ?? 0;
     final defs = ref.watch(customFieldDefsForProjectProvider(projectId)).valueOrNull ?? [];
+    final suspended = ref.watch(siteMandatorySuspendedProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -230,7 +232,6 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
               _selectedGenus = v;
               _selectedSpecies = null;
               _speciesOptions = [];
-              _customValues = {};
               _duplicateError = null;
             });
             if (v != null) _loadSpeciesForGenus(v);
@@ -318,7 +319,6 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
           ),
           onChanged: (v) => setState(() {
             _selectedSpecies = v;
-            _customValues = {};
             _duplicateError = null;
           }),
         ),
@@ -334,10 +334,8 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
             CustomFieldForm(
               key: _formKey,
               defs: defs,
-              onChanged: (values) => setState(() {
-                _customValues = values;
-                _duplicateError = null;
-              }),
+              fieldsActive: !suspended,
+              onChanged: (_) => setState(() => _duplicateError = null),
             ),
           ],
           if (_duplicateError != null) ...[

@@ -22,6 +22,12 @@ final currentFileProvider = StateProvider<String?>((ref) => null);
 
 final sessionSiteNumbersProvider = StateProvider<List<String>>((ref) => []);
 
+/// Whether the active site has its mandatory custom fields suspended, so it can
+/// be recorded as a bare species list or photo-only run. Seeded from the plot
+/// when a site is opened (see SiteDetailScreen) and persisted per-plot on
+/// toggle. Only one site is active at a time, mirroring [currentPlotProvider].
+final siteMandatorySuspendedProvider = StateProvider<bool>((ref) => false);
+
 final projectsProvider = StreamProvider<List<Project>>((ref) {
   return ProjectRepository.instance.getAllProjectsStream();
 });

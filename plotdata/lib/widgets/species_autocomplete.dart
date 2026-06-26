@@ -28,7 +28,6 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
   Timer? _debounce;
   SpeciesSearchResult? _results;
   Map<String, dynamic>? _selectedSpecies;
-  Map<String, String> _customValues = {};
   bool _showResults = false;
   bool _isSaving = false;
   String? _duplicateError;
@@ -118,7 +117,6 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
       _selectedSpecies = species;
       _controller.text = species['full_name'] as String;
       _showResults = false;
-      _customValues = {};
       _duplicateError = null;
     });
   }
@@ -149,7 +147,6 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
       _selectedSpecies = null;
       _controller.clear();
       _showResults = false;
-      _customValues = {};
       _duplicateError = null;
     });
     _runSearch('');
@@ -196,8 +193,14 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
           [];
       final fullName = speciesData['full_name'] as String;
 
+      // Read straight from the form so untouched defaults are saved even when a
+      // selection change has reset the cached _customValues (see
+      // CustomFieldFormState.values).
+      final values =
+          _formKey.currentState?.values ?? const <String, String>{};
+
       final isDuplicate = await PlantRecordRepository.instance
-          .findDuplicateRecord(widget.plotId, fullName, _customValues, defs);
+          .findDuplicateRecord(widget.plotId, fullName, values, defs);
       if (isDuplicate) {
         setState(() {
           _duplicateError = '"$fullName" is already recorded with these values';
@@ -206,7 +209,7 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
         return;
       }
 
-      final customValuesJson = defs.isEmpty ? null : jsonEncode(_customValues);
+      final customValuesJson = defs.isEmpty ? null : jsonEncode(values);
 
       await PlantRecordRepository.instance.insertPlantRecord(
         PlantRecord(
@@ -222,7 +225,6 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
         _selectedSpecies = null;
         _controller.clear();
         _showResults = false;
-        _customValues = {};
         _duplicateError = null;
       });
       _runSearch('');
@@ -367,6 +369,7 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
     final defs =
         ref.watch(customFieldDefsForProjectProvider(projectId)).valueOrNull ??
         [];
+    final suspended = ref.watch(siteMandatorySuspendedProvider);
     final hasText = _controller.text.trim().isNotEmpty;
     final listName = ref
         .watch(currentProjectSpeciesListNameProvider)
@@ -441,10 +444,8 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
             CustomFieldForm(
               key: _formKey,
               defs: defs,
-              onChanged: (values) => setState(() {
-                _customValues = values;
-                _duplicateError = null;
-              }),
+              fieldsActive: !suspended,
+              onChanged: (_) => setState(() => _duplicateError = null),
             ),
           ],
           if (_duplicateError != null) ...[

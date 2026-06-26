@@ -289,7 +289,7 @@ class BackupService {
       final speciesRows = proj == null
           ? const <Map<String, dynamic>>[]
           : await db.query('sc_species_list',
-              where: 'deleted_at IS NULL AND (list_id = ? OR project_id = ?)',
+              where: '(list_id = ? OR project_id = ?)',
               whereArgs: [proj['species_list_id'], proj['id']]);
       final speciesByFullName = <String, Map<String, dynamic>>{};
       for (final r in speciesRows) {

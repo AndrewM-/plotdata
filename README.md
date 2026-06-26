@@ -8,7 +8,7 @@ mapping tools such as **SMASH Digital Mapper** and **ArcGIS FieldMaps** are not
 designed to record. The two work side by side: the mapping tool fixes *where* the
 plot is; PlotData records *what grows there*.
 
-> **Status: Beta (v0.2.11).** In active single-developer development. The app is
+> **Status: Beta (v0.2.14).** In active single-developer development. The app is
 > usable in the field but the feature set and data schema are still evolving.
 
 ---
@@ -48,7 +48,10 @@ works fully **offline** — no signal required in the field.
   specimen collected, add notes and photos after entry.
 - **Reusable field sets** — text, integer, decimal and combo fields, built on the
   device or imported as JSON, appear inline during entry and travel with each
-  record.
+  record. Per-field **default values** pre-fill new records.
+- **Suspend mandatory fields per site** — long-press a site number to grey out the
+  field set and record a bare species list (plants seen between plots) or a
+  photo-only herbarium run; remembered per site.
 - **Frequency-weighted sorting** — species you record most float to the top, per
   project and across the file.
 - **Per-project export** — share a single project as a ZIP (data + photos), with an

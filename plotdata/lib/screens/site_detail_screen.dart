@@ -47,6 +47,10 @@ class _SiteDetailScreenState extends ConsumerState<SiteDetailScreen> {
         _project = project;
         _plot = plot;
       });
+      // Seed the live suspension flag from the saved plot so the greyed-out
+      // state and skipped validation match what was set last time on this site.
+      ref.read(siteMandatorySuspendedProvider.notifier).state =
+          plot?.mandatorySuspended ?? false;
       if (project != null && plot != null) {
         await NotificationService.instance.showActiveSiteNotification(
           project.projectName,
@@ -77,10 +81,37 @@ class _SiteDetailScreenState extends ConsumerState<SiteDetailScreen> {
         .showSnackBar(SnackBar(content: Text(label)));
   }
 
+  /// Long-pressing the site name flips whether mandatory custom fields are
+  /// enforced here, letting a site be recorded as a bare species list (plants
+  /// seen between plots) or a photo-only herbarium run. Persisted per-site.
+  Future<void> _toggleMandatorySuspended() async {
+    final plotId = _plot?.id;
+    if (plotId == null) return;
+    final next = !ref.read(siteMandatorySuspendedProvider);
+    ref.read(siteMandatorySuspendedProvider.notifier).state = next;
+    try {
+      await PlotRepository.instance.setMandatorySuspended(plotId, next);
+    } on Exception {
+      // Persisting failed: revert so the UI doesn't claim a state the DB lacks.
+      if (mounted) {
+        ref.read(siteMandatorySuspendedProvider.notifier).state = !next;
+      }
+      return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(next
+            ? 'Mandatory fields suspended for this site'
+            : 'Mandatory fields required for this site'),
+      ));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final mode = ref.watch(speciesEntryModeProvider);
     final recordsAsync = ref.watch(plantRecordsProvider);
+    final mandatorySuspended = ref.watch(siteMandatorySuspendedProvider);
 
     final siteNumber = _plot?.siteNumber ?? '…';
     final projectName = _project?.projectName ?? '';
@@ -91,16 +122,39 @@ class _SiteDetailScreenState extends ConsumerState<SiteDetailScreen> {
         backgroundColor: kSitesAccent,
         foregroundColor: Colors.white,
         leading: BackButton(onPressed: () => context.pop()),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(siteNumber),
-            if (projectName.isNotEmpty)
-              Text(
-                projectName,
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
+        // Long-press the site name to suspend / restore this site's mandatory
+        // fields; opaque hit area so the gesture works across the whole title.
+        title: GestureDetector(
+          onLongPress: _toggleMandatorySuspended,
+          behavior: HitTestBehavior.opaque,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(siteNumber, overflow: TextOverflow.ellipsis),
+                  ),
+                  if (mandatorySuspended) ...[
+                    const SizedBox(width: 6),
+                    const Icon(Icons.rule, size: 18),
+                  ],
+                ],
               ),
-          ],
+              if (mandatorySuspended)
+                const Text(
+                  'Mandatory fields off · hold name to restore',
+                  style: TextStyle(fontSize: 11, color: Colors.white70),
+                )
+              else if (projectName.isNotEmpty)
+                Text(
+                  projectName,
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+            ],
+          ),
         ),
         actions: [
           IconButton(
