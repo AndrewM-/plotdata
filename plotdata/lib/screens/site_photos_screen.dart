@@ -5,6 +5,7 @@ import '../models/photo_record.dart';
 import '../screen_accents.dart';
 import '../repositories/photo_repository.dart';
 import '../repositories/plot_repository.dart';
+import '../repositories/project_repository.dart';
 import '../widgets/photo_gallery_widget.dart';
 
 class SitePhotosScreen extends StatefulWidget {
@@ -24,6 +25,7 @@ class SitePhotosScreen extends StatefulWidget {
 class _SitePhotosScreenState extends State<SitePhotosScreen> {
   List<PhotoRecord> _photos = [];
   String _siteNumber = '';
+  String _projectName = '';
   bool _loading = true;
 
   @override
@@ -34,11 +36,14 @@ class _SitePhotosScreenState extends State<SitePhotosScreen> {
 
   Future<void> _load() async {
     final plot = await PlotRepository.instance.getPlotById(widget.siteId);
+    final project =
+        await ProjectRepository.instance.getProjectById(widget.projectId);
     final photos =
         await PhotoRepository.instance.getPhotosForPlot(widget.siteId);
     if (!mounted) return;
     setState(() {
       _siteNumber = plot?.siteNumber ?? '';
+      _projectName = project?.projectName ?? '';
       _photos = photos;
       _loading = false;
     });
@@ -77,6 +82,7 @@ class _SitePhotosScreenState extends State<SitePhotosScreen> {
               child: PhotoGalleryWidget(
                 photos: _photos,
                 storageSubDir: 'sites',
+                projectName: _projectName,
                 onAdd: _addPhoto,
                 onDelete: _deletePhoto,
               ),

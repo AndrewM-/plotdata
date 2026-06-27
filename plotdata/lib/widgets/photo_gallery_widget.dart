@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/photo_record.dart';
+import '../services/file_service.dart';
 import '../services/location_service.dart';
 import 'photo_viewer_page.dart';
 
@@ -31,9 +32,14 @@ Future<(double?, double?)> _getGps() => LocationService.currentCoordinates();
 class PhotoGalleryWidget extends StatefulWidget {
   final List<PhotoRecord> photos;
 
-  /// Subdirectory under {appDocDir}/photos/ where new images are stored.
-  /// Use 'records' for plant records, 'sites' for plot photos.
+  /// Which sub-folder a new image belongs in: 'records' for plant records,
+  /// 'sites' for plot photos. New photos are saved to shared storage at
+  /// `plotdata/photos/<project>/<storageSubDir>` when "All files access" is
+  /// granted, else to `{appDocDir}/photos/<storageSubDir>` as a fallback.
   final String storageSubDir;
+
+  /// Project the photo belongs to, used as the folder under plotdata/photos/.
+  final String projectName;
 
   final Future<void> Function(String filePath, double? lat, double? lon) onAdd;
   final Future<void> Function(PhotoRecord photo) onDelete;
@@ -42,6 +48,7 @@ class PhotoGalleryWidget extends StatefulWidget {
     super.key,
     required this.photos,
     required this.storageSubDir,
+    required this.projectName,
     required this.onAdd,
     required this.onDelete,
   });
@@ -65,10 +72,18 @@ class _PhotoGalleryWidgetState extends State<PhotoGalleryWidget> {
       );
       if (xFile == null || !mounted) return;
 
-      final dir = await getApplicationDocumentsDirectory();
-      final photosDir =
-          Directory(p.join(dir.path, 'photos', widget.storageSubDir));
-      await photosDir.create(recursive: true);
+      // Prefer shared storage (USB-visible, survives reinstall); fall back to
+      // app-private storage when "All files access" isn't granted.
+      final sharedDir = await FileService.instance
+          .resolvePhotoDir(widget.projectName, widget.storageSubDir);
+      final Directory photosDir;
+      if (sharedDir != null) {
+        photosDir = Directory(sharedDir);
+      } else {
+        final dir = await getApplicationDocumentsDirectory();
+        photosDir = Directory(p.join(dir.path, 'photos', widget.storageSubDir));
+        await photosDir.create(recursive: true);
+      }
 
       final fileName = '${DateTime.now().millisecondsSinceEpoch}.jpg';
       final destPath = p.join(photosDir.path, fileName);

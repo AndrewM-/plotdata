@@ -289,6 +289,7 @@ class _ExportBottomSheetState extends State<_ExportBottomSheet> {
   BackupStats? _stats;
   bool _loadingStats = true;
   bool _building = false;
+  bool _buildingReport = false;
   bool _isFinal = false;
   String? _error;
 
@@ -325,6 +326,30 @@ class _ExportBottomSheetState extends State<_ExportBottomSheet> {
       if (mounted) setState(() { _error = '$e\n\n$st'; });
     } finally {
       if (mounted) setState(() { _building = false; });
+    }
+  }
+
+  /// Regenerates and overwrites the project's single mobile-readable HTML report
+  /// in accessible storage (`plotdata/photos/<project>/`), copying its photos in.
+  /// Independent of the export/share above; an export refreshes it too.
+  Future<void> _updateStorageReport() async {
+    setState(() { _buildingReport = true; _error = null; });
+    try {
+      final path = await BackupService.instance.writeAccessibleReport(
+        projectId: widget.projectId,
+        projectName: widget.projectName,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(path == null
+            ? 'Grant "All files access" to save the report to storage.'
+            : 'Report updated: ${path.split('/').last} (in plotdata/photos).'),
+      ));
+    } catch (e, st) {
+      await CrashLogService.instance.logError('writeAccessibleReport', e, st);
+      if (mounted) setState(() { _error = '$e\n\n$st'; });
+    } finally {
+      if (mounted) setState(() { _buildingReport = false; });
     }
   }
 
@@ -431,6 +456,29 @@ class _ExportBottomSheetState extends State<_ExportBottomSheet> {
                 label: Text(_building
                     ? 'Building export…'
                     : 'Create & Share Export'),
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            // Update the single in-storage HTML report (no share). An export
+            // refreshes it too; this is for updating it on its own.
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: (_building || _buildingReport || _loadingStats)
+                    ? null
+                    : _updateStorageReport,
+                icon: _buildingReport
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.description_outlined),
+                label: Text(_buildingReport
+                    ? 'Updating report…'
+                    : 'Update report in storage'),
               ),
             ),
 

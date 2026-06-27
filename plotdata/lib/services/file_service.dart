@@ -57,6 +57,7 @@ class FileService {
   static const _allFilesPromptedKey = 'all_files_access_prompted';
 
   static const _publicProjectsPath = '/storage/emulated/0/plotdata/projects';
+  static const _publicPhotosPath = '/storage/emulated/0/plotdata/photos';
 
   /// Shows the system file picker and validates the selected file.
   /// Returns the path on success, null if cancelled or invalid.
@@ -405,6 +406,56 @@ class FileService {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Resolves the shared-storage directory for a new [subDir] ('sites' or
+  /// 'records') photo belonging to [projectName], creating it. Layout:
+  /// `/storage/emulated/0/plotdata/photos/<project>/<subDir>`, so photos are
+  /// accessible over USB and survive a reinstall (unlike app-private storage).
+  /// Returns null when "All files access" is not granted, so the caller can
+  /// fall back to app-private storage. Only checks the permission status — it
+  /// never prompts, so taking a photo can't trigger a settings dialog.
+  Future<String?> resolvePhotoDir(String projectName, String subDir) async {
+    final base = await resolveProjectPhotoDir(projectName);
+    if (base == null) return null;
+    try {
+      final dir = Directory(p.join(base, subDir));
+      await dir.create(recursive: true);
+      return dir.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Resolves the per-project base photo directory in shared storage
+  /// (`/storage/emulated/0/plotdata/photos/<project>`), creating it. This is the
+  /// folder that holds the `sites/` and `records/` sub-folders and the project's
+  /// HTML report. Returns null when "All files access" is not granted; checks
+  /// the permission status only and never prompts.
+  Future<String?> resolveProjectPhotoDir(String projectName) async {
+    try {
+      if (!(await Permission.manageExternalStorage.status).isGranted) {
+        return null;
+      }
+      final dir =
+          Directory(p.join(_publicPhotosPath, _safeFolderName(projectName)));
+      await dir.create(recursive: true);
+      return dir.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Makes [name] usable as a single folder name: replaces path-illegal
+  /// characters with '_' and drops trailing dots/spaces (which Android/FAT
+  /// reject). Falls back to a placeholder when nothing usable remains.
+  static String _safeFolderName(String name) {
+    final cleaned = name
+        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
+        .trim()
+        .replaceAll(RegExp(r'\.+$'), '')
+        .trim();
+    return cleaned.isEmpty ? 'Unnamed project' : cleaned;
   }
 
   /// Checks/requests "All files access", creates [dir], and returns the full

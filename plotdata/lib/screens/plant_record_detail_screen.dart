@@ -8,10 +8,12 @@ import 'package:go_router/go_router.dart';
 import '../models/custom_field_def.dart';
 import '../models/photo_record.dart';
 import '../models/plant_record.dart';
+import '../models/project.dart';
 import '../providers/database_provider.dart';
 import '../screen_accents.dart';
 import '../repositories/photo_repository.dart';
 import '../repositories/plant_record_repository.dart';
+import '../repositories/project_repository.dart';
 import '../repositories/species_repository.dart';
 import '../widgets/custom_field_form.dart';
 import '../widgets/name_confidence_field.dart';
@@ -40,6 +42,7 @@ class _PlantRecordDetailScreenState
   List<CustomFieldDef>? _defs;
   Map<String, String> _customValues = {};
   List<PhotoRecord> _photos = [];
+  String _projectName = '';
   String _nameConfidence = 'Field ID';
   bool _specimenCollected = false;
   late TextEditingController _notesController;
@@ -81,15 +84,18 @@ class _PlantRecordDetailScreenState
       PlantRecordRepository.instance.getPlantRecordById(widget.recordId),
       ref.read(customFieldDefsForProjectProvider(widget.projectId).future),
       PhotoRepository.instance.getPhotosForRecord(widget.recordId),
+      ProjectRepository.instance.getProjectById(widget.projectId),
     ]);
     final record = results[0] as PlantRecord?;
     final defs = results[1] as List<CustomFieldDef>;
     final photos = results[2] as List<PhotoRecord>;
+    final project = results[3] as Project?;
     if (!mounted) return;
     setState(() {
       _record = record;
       _defs = defs;
       _photos = photos;
+      _projectName = project?.projectName ?? '';
       if (record != null) {
         _customValues = record.customValuesJson != null
             ? Map<String, String>.from(
@@ -418,6 +424,7 @@ class _PlantRecordDetailScreenState
           PhotoGalleryWidget(
             photos: _photos,
             storageSubDir: 'records',
+            projectName: _projectName,
             onAdd: _addPhoto,
             onDelete: _deletePhoto,
           ),
