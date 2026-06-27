@@ -235,6 +235,42 @@ class FileService {
     await _saveRecentProjects(updated);
   }
 
+  /// Drops every recent entry pointing at [filePath] (a file may back several
+  /// projects). Used after the file itself is deleted.
+  Future<void> removeRecentByPath(String filePath) async {
+    final current = await getRecentProjects();
+    final updated = current.where((e) => e.filePath != filePath).toList();
+    await _saveRecentProjects(updated);
+  }
+
+  /// Permanently deletes the `.scdb` at [path] and its `-wal`/`-shm` sidecars,
+  /// then drops its recent-list entries. If it was the active database, closes
+  /// it and clears [currentFileProvider] first so nothing keeps writing to a
+  /// file that no longer exists. Lets a user remove a stale duplicate that the
+  /// recents list has flagged. Throws [DatabaseWriteException] if the main file
+  /// cannot be deleted.
+  Future<void> deleteScdbFile(WidgetRef ref, String path) async {
+    if (DatabaseHelper.instance.openPath == path) {
+      await DatabaseHelper.instance.close();
+      DatabaseHelper.instance.setPath(null);
+      ref.read(currentFileProvider.notifier).state = null;
+    }
+    for (final suffix in ['', '-wal', '-shm']) {
+      final f = File('$path$suffix');
+      if (!f.existsSync()) continue;
+      try {
+        await f.delete();
+      } on FileSystemException catch (e, st) {
+        await CrashLogService.instance.logError('deleteScdbFile', e, st);
+        // Only the main database file is fatal; a stuck sidecar is harmless.
+        if (suffix.isEmpty) {
+          throw DatabaseWriteException('Could not delete file: $e');
+        }
+      }
+    }
+    await removeRecentByPath(path);
+  }
+
   Future<List<RecentProject>> getRecentProjects() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_recentProjectsKey);

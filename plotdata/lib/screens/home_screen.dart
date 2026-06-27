@@ -145,6 +145,105 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  /// Long-press actions for a recent entry: open it, drop it from the list
+  /// (sidestep a duplicate), or delete the file from the device (fix it).
+  Future<void> _showRecentOptions(RecentProject entry) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(entry.projectName,
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 2),
+                  Text(entry.filePath,
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.grey)),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.folder_open_outlined),
+              title: const Text('Open'),
+              onTap: () => Navigator.of(ctx).pop('open'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.playlist_remove),
+              title: const Text('Remove from list'),
+              subtitle: const Text('Leaves the file on the device'),
+              onTap: () => Navigator.of(ctx).pop('remove'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('Delete file from device…',
+                  style: TextStyle(color: Colors.red)),
+              onTap: () => Navigator.of(ctx).pop('delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'open':
+        await _openRecentProject(entry);
+      case 'remove':
+        await FileService.instance
+            .removeRecentProject(entry.filePath, entry.projectId);
+        await _loadRecent();
+      case 'delete':
+        await _confirmDeleteFile(entry);
+    }
+  }
+
+  Future<void> _confirmDeleteFile(RecentProject entry) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete file?'),
+        content: Text(
+          'Permanently delete this database file (and its working files) from '
+          'the device? This cannot be undone.\n\n'
+          '${entry.fileName}\nLocation: ${entry.filePath}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await FileService.instance.deleteScdbFile(ref, entry.filePath);
+      await _loadRecent();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Deleted ${entry.fileName}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not delete: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final currentFile = ref.watch(currentFileProvider);
@@ -269,6 +368,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         isDuplicateName:
                             (nameCounts[entry.fileName.toLowerCase()] ?? 0) > 1,
                         onTap: () => _openRecentProject(entry),
+                        onLongPress: () => _showRecentOptions(entry),
                       ),
                     ),
                   const SizedBox(height: 16),
@@ -301,12 +401,14 @@ class _RecentProjectTile extends StatelessWidget {
   /// Surfaced as a warning so the user doesn't open a stale same-named copy.
   final bool isDuplicateName;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
 
   const _RecentProjectTile({
     required this.entry,
     required this.dateFormat,
     required this.isDuplicateName,
     required this.onTap,
+    required this.onLongPress,
   });
 
   /// A human-readable location for [path] so two same-named files in different
@@ -335,6 +437,7 @@ class _RecentProjectTile extends StatelessWidget {
 
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
