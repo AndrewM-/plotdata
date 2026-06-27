@@ -333,14 +333,55 @@ class FileService {
     // Try public external storage (requires MANAGE_EXTERNAL_STORAGE on API 30+).
     final String filePath;
     bool usedPublic = false;
-    final publicPath = await _resolvePublicPath(context, projectsDir, filename);
+    var publicPath = await _resolvePublicPath(context, projectsDir, filename);
+
+    // No "All files access": don't silently drop the file into app-private
+    // storage — that's the source of confusing same-named duplicates (and the
+    // copy is lost on uninstall and invisible over USB). Warn first, offering to
+    // grant access and retry, or to save privately deliberately.
+    if (publicPath == null && context.mounted) {
+      final decision = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Save to app-private storage?'),
+          content: const Text(
+            'Without "All files access" this file is saved to app-private '
+            'storage. It will not be visible over USB, will be lost if the app '
+            'is uninstalled or updated, and can create confusing same-named '
+            'copies.\n\nGrant access to save it to shared storage instead?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('cancel'),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('private'),
+              child: const Text('Save privately'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop('grant'),
+              child: const Text('Grant access'),
+            ),
+          ],
+        ),
+      );
+      if (decision == null || decision == 'cancel') return null;
+      if (decision == 'grant' && context.mounted) {
+        final granted = await ensureAllFilesAccess(context, forcePrompt: true);
+        if (granted && context.mounted) {
+          publicPath = await _resolvePublicPath(context, projectsDir, filename);
+        }
+      }
+    }
+
     if (publicPath != null) {
       // Also ensure the sibling export dir exists for future use.
       try { await exportDir.create(recursive: true); } catch (_) {}
       filePath = publicPath;
       usedPublic = true;
     } else {
-      // Fallback: app-private documents directory.
+      // Fallback: app-private documents directory (user was warned above).
       final appDir = await getApplicationDocumentsDirectory();
       filePath = p.join(appDir.path, filename);
     }

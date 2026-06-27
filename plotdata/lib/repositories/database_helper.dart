@@ -45,6 +45,18 @@ class DatabaseHelper {
     _db = null;
   }
 
+  /// Folds the `-wal`/`-shm` sidecars back into the main `.scdb` so the on-disk
+  /// file is self-contained — useful before the file is copied off the device or
+  /// the app is closed/uninstalled. No-op when no database is open; never throws
+  /// (a failed checkpoint is harmless, the WAL just replays on next open).
+  Future<void> checkpoint() async {
+    final db = _db;
+    if (db == null) return;
+    try {
+      await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch (_) {}
+  }
+
   /// Rebuilds the database file with VACUUM to reclaim free space — e.g. the
   /// pages freed when a species list is re-imported (importNamedList hard-
   /// deletes the old rows). Soft-deleted records (deleted_at) are untouched:

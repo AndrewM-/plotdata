@@ -8,7 +8,7 @@ mapping tools such as **SMASH Digital Mapper** and **ArcGIS FieldMaps** are not
 designed to record. The two work side by side: the mapping tool fixes *where* the
 plot is; PlotData records *what grows there*.
 
-> **Status: Beta (v0.2.17).** In active single-developer development. The app is
+> **Status: Beta (v0.2.18).** In active single-developer development. The app is
 > usable in the field but the feature set and data schema are still evolving.
 
 ---
