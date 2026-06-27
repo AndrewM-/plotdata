@@ -249,12 +249,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final currentFile = ref.watch(currentFileProvider);
     final fileName = currentFile?.replaceAll('\\', '/').split('/').last;
 
-    // Count filenames so the list can flag two recents that share a name but
-    // live in different folders — the trap that lets data land in a stale copy.
-    final nameCounts = <String, int>{};
+    // Flag a recent only when its filename exists at two or more *different*
+    // paths — the trap that lets data land in a stale copy. A single file that
+    // backs several projects shares one path, so it must NOT be flagged; hence
+    // we track the set of distinct paths per filename, not a raw count.
+    final pathsByName = <String, Set<String>>{};
     for (final e in _recentProjects) {
-      final key = e.fileName.toLowerCase();
-      nameCounts[key] = (nameCounts[key] ?? 0) + 1;
+      (pathsByName[e.fileName.toLowerCase()] ??= <String>{}).add(e.filePath);
     }
 
     return Scaffold(
@@ -366,7 +367,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         entry: entry,
                         dateFormat: _dateFormat,
                         isDuplicateName:
-                            (nameCounts[entry.fileName.toLowerCase()] ?? 0) > 1,
+                            (pathsByName[entry.fileName.toLowerCase()]?.length ??
+                                    0) >
+                                1,
                         onTap: () => _openRecentProject(entry),
                         onLongPress: () => _showRecentOptions(entry),
                       ),

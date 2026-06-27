@@ -45,16 +45,25 @@ The first screen is the **File Hub**. From here you:
   `Internal storage/plotdata/projects`. A valid file takes you straight to its
   Projects list.
 - **New .scdb file** — creates a blank database in
-  `Internal storage/plotdata/projects/{name}.scdb` (visible over USB). If storage
-  access has not been granted, the file is saved to app-private storage instead
-  and the path is shown in a snackbar. A new file has no species — import one
-  before recording (see [Species lists](#10-species-lists-import--management)).
+  `Internal storage/plotdata/projects/{name}.scdb` (visible over USB). If "All
+  files access" has not been granted, PlotData **warns before saving to
+  app-private storage** (not USB-visible, lost on uninstall, and a source of
+  confusing same-named copies) and offers **Grant access** to save to shared
+  storage instead. A new file has no species — import one before recording
+  (see [Species lists](#10-species-lists-import--management)).
 - **Import species list** — jumps to the species importer for the open file
   (open a file first).
-- **Recent Projects** — up to five recently opened *projects* (not just files),
-  each opening the file and dropping you on that project's site list. If the file
-  has moved, PlotData **asks** before removing the entry — it never disappears
-  silently.
+- **Recent Projects** — up to five recently used *projects* (not just files). Each
+  row shows the project name, the filename, when it was last used, and its
+  **storage location** ("Shared · plotdata/projects" vs "App-private storage") so
+  two same-named files are distinguishable. A **⚠ warning** appears when the same
+  filename exists in **two different folders** ("check this is the live copy") —
+  your guard against editing a stale duplicate. **Long-press** a row for **Open**,
+  **Remove from list** (drops the entry, keeps the file), or **Delete file from
+  device…** (deletes the `.scdb` and its working files, after confirmation).
+  Merely *viewing* a site bumps its project to the top, and the list matches on
+  the full path, so a single file that backs several projects is **not** flagged.
+  If a file has moved, PlotData **asks** before removing the entry.
 - **View crash log** — shows recent internal errors with a copy option, for
   reporting problems.
 
@@ -119,6 +128,9 @@ each showing site number, survey date, surveyor and record count.
 
 - **Search** box filters by site number; the **✕** clears it.
 - **+** creates a new site.
+- **Photo report** icon (photo-library, top-right) opens an **in-app, filterable
+  report** of the project's sites and records with their photos shown in context
+  ([§9.1](#91-the-in-app-photo-report)).
 - **Export / Report** icon (⬆ share, top-right) exports **this project**
   ([§9](#9-exporting-a-project)).
 - **⋮** overflow → **Project details** to edit the project.
@@ -349,7 +361,11 @@ Tap any record on Site Detail to open it. Here you can:
   to **Working name** flags the name across the project (see [§5.3](#53-working-names-red-rows--photo-recall));
   the standard options are editable in [Name-confidence options](#112-name-confidence-options).
 - **Specimen collected** — a checkbox; this is the only place it can be set.
-- **Photos** — a thumbnail strip with an inline camera button.
+- **Photos** — a thumbnail strip with an inline camera button. New photos are
+  saved to **accessible shared storage** (`plotdata/photos/<project>/records`, and
+  `…/sites` for site photos) when "All files access" is granted — so they are
+  USB-visible and show in the Gallery — falling back to app-private storage
+  otherwise. See [§9.2](#92-reports--photos-in-accessible-storage).
 - **Delete** — soft-delete, with confirmation.
 
 Your edits are saved when you press **Save**, the back button, *or* the Android
@@ -374,11 +390,44 @@ record and photo counts plus an estimated size.
   Excel and pivot) — and prefixes the filename `final_` instead of `progress_`. The
   filename also carries the project name, so a folder of exports groups by project
   at a glance.
+- **Update report in storage** writes (and overwrites) a single, phone-readable
+  **HTML report** for the project into shared storage — see
+  [§9.2](#92-reports--photos-in-accessible-storage). An export refreshes it too.
 
 A size warning appears past ~25 MB (some mail servers reject large attachments —
 share via Drive or Files instead). Errors offer a **Copy details** button.
 
 > There is no whole-file export — you always export one project at a time.
+
+### 9.1 The in-app photo report
+
+Reached from the **photo-library icon** on the Sites screen — a read-only,
+scrollable view of the whole project: each site with its photos, then each record
+with its name, name-confidence/specimen **badges**, field-set values, notes and
+photos shown **in context**. Tap any thumbnail for the full-screen viewer. A
+**"Photo records only"** filter hides records without photos, for quickly
+reviewing photographed plants or confirming an identification. Because it reads
+the image files directly, **every photo displays** regardless of where it is
+stored — making this the reliable way to view photos in context *on the phone*.
+
+### 9.2 Reports & photos in accessible storage
+
+So you can confirm identifications with others or move data to a PC, PlotData
+keeps the following in shared storage (USB-visible) when "All files access" is
+granted:
+
+- **Photos** at `plotdata/photos/<project>/sites` and `…/records`.
+- A single **HTML report** at `plotdata/photos/<project>/<project>_report.html`,
+  refreshed by **Update report in storage** (and by any export). It **links** to
+  the photos beside it, so **copying the whole `<project>` folder to a PC** and
+  opening the HTML shows the report with all its photos. (On the phone a browser
+  can't load those linked images out of shared storage — use the in-app report in
+  [§9.1](#91-the-in-app-photo-report) instead.) The file uses a fixed name and is
+  overwritten in place, never timestamped.
+
+Both the HTML report and the export's `backup.json` carry **provenance metadata**
+(app version, source `.scdb` name, generated time, purpose) so a renamed file's
+origin and purpose are never lost.
 
 ---
 
@@ -503,6 +552,11 @@ the open file, and:
 - **Crash log** — recent errors, with copy-to-clipboard for reporting.
 - **Licence / Disclaimer** — MIT licence; free software, no warranty, keep
   backups.
+
+PlotData also **tidies the database automatically** whenever it leaves the
+foreground — including a swipe off the recent-apps list. It folds SQLite's working
+files back into the `.scdb`, so the file on disk is always complete and safe to
+copy off the device; there is no "quit" step to remember.
 
 ### Common messages
 

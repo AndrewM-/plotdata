@@ -8,7 +8,7 @@ mapping tools such as **SMASH Digital Mapper** and **ArcGIS FieldMaps** are not
 designed to record. The two work side by side: the mapping tool fixes *where* the
 plot is; PlotData records *what grows there*.
 
-> **Status: Beta (v0.2.18).** In active single-developer development. The app is
+> **Status: Beta (v0.2.19).** In active single-developer development. The app is
 > usable in the field but the feature set and data schema are still evolving.
 
 ---
@@ -56,6 +56,14 @@ works fully **offline** — no signal required in the field.
   project and across the file.
 - **Per-project export** — share a single project as a ZIP (data + photos), with an
   optional word-processor species report on final export.
+- **Photos & reports in accessible storage** — photos save to a USB-visible,
+  Gallery-visible `plotdata/photos/<project>` folder, alongside a per-project,
+  phone-readable **HTML report** that links them in context for copying to a PC.
+- **In-app photo report** — a filterable, read-only view of every site's records
+  and photos in context, for confirming identifications on the device.
+- **Safer file handling** — recent files show their storage location and flag
+  same-named copies in other folders (open / remove / delete from a long-press);
+  the database is tidied automatically when the app is backgrounded.
 - **Site coordinates** — captured at site creation, independent of photos.
 - **Site photos** and a high-visibility **Site Display** screen for reading a site
   number at arm's length in full daylight.
