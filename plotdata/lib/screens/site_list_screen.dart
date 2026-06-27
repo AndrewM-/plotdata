@@ -72,6 +72,12 @@ class _SiteListScreenState extends ConsumerState<SiteListScreen> {
         leading: BackButton(onPressed: () => context.pop()),
         actions: [
           IconButton(
+            icon: const Icon(Icons.photo_library_outlined),
+            tooltip: 'Photo report',
+            onPressed: () =>
+                context.push('/projects/${widget.projectId}/report'),
+          ),
+          IconButton(
             icon: const Icon(Icons.ios_share),
             tooltip: 'Export / Report',
             onPressed: () => showModalBottomSheet<void>(

@@ -11,6 +11,7 @@ import 'screens/site_list_screen.dart';
 import 'screens/site_entry_screen.dart';
 import 'screens/site_detail_screen.dart';
 import 'screens/site_display_screen.dart';
+import 'screens/project_report_screen.dart';
 import 'screens/plant_record_detail_screen.dart';
 import 'screens/site_photos_screen.dart';
 import 'screens/species_import_screen.dart';
@@ -109,6 +110,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/projects/:id/sites',
         builder: (context, state) => SiteListScreen(
+          projectId: int.parse(state.pathParameters['id']!),
+        ),
+      ),
+      GoRoute(
+        path: '/projects/:id/report',
+        builder: (context, state) => ProjectReportScreen(
           projectId: int.parse(state.pathParameters['id']!),
         ),
       ),

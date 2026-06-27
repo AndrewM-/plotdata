@@ -8,6 +8,7 @@ import '../providers/database_provider.dart';
 import '../screen_accents.dart';
 import '../repositories/plot_repository.dart';
 import '../repositories/project_repository.dart';
+import '../services/file_service.dart';
 import '../services/notification_service.dart';
 import '../widgets/genus_species_picker.dart';
 import '../widgets/name_recall_sheet.dart';
@@ -57,6 +58,19 @@ class _SiteDetailScreenState extends ConsumerState<SiteDetailScreen> {
           plot.siteNumber,
           projectId: widget.projectId,
           siteId: widget.siteId,
+        );
+      }
+      // Viewing a site counts as using this project: bump it to the top of the
+      // recent-files list even when nothing is edited or inserted, so the file
+      // you are actually working in stays easy to find — and distinguishable
+      // from a stale same-named copy. Skipped for the built-in default database
+      // (no external path).
+      final filePath = ref.read(currentFileProvider);
+      if (filePath != null && project != null) {
+        await FileService.instance.addRecentProject(
+          filePath: filePath,
+          projectId: widget.projectId,
+          projectName: project.projectName,
         );
       }
     }

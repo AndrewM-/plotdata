@@ -150,6 +150,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final currentFile = ref.watch(currentFileProvider);
     final fileName = currentFile?.replaceAll('\\', '/').split('/').last;
 
+    // Count filenames so the list can flag two recents that share a name but
+    // live in different folders — the trap that lets data land in a stale copy.
+    final nameCounts = <String, int>{};
+    for (final e in _recentProjects) {
+      final key = e.fileName.toLowerCase();
+      nameCounts[key] = (nameCounts[key] ?? 0) + 1;
+    }
+
     return Scaffold(
       backgroundColor: kScaffoldCream,
       appBar: AppBar(
@@ -258,6 +266,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       (entry) => _RecentProjectTile(
                         entry: entry,
                         dateFormat: _dateFormat,
+                        isDuplicateName:
+                            (nameCounts[entry.fileName.toLowerCase()] ?? 0) > 1,
                         onTap: () => _openRecentProject(entry),
                       ),
                     ),
@@ -286,13 +296,33 @@ enum _HomeMenuAction { speciesLists, nameConfidenceOptions, about }
 class _RecentProjectTile extends StatelessWidget {
   final RecentProject entry;
   final DateFormat dateFormat;
+
+  /// True when another recent entry has the same filename in a different folder.
+  /// Surfaced as a warning so the user doesn't open a stale same-named copy.
+  final bool isDuplicateName;
   final VoidCallback onTap;
 
   const _RecentProjectTile({
     required this.entry,
     required this.dateFormat,
+    required this.isDuplicateName,
     required this.onTap,
   });
+
+  /// A human-readable location for [path] so two same-named files in different
+  /// folders are distinguishable: shared (USB-visible) storage vs the app's
+  /// private storage vs some other folder.
+  static String _locationLabel(String path) {
+    final norm = path.replaceAll('\\', '/');
+    if (norm.startsWith('/storage/emulated/0/plotdata/projects/')) {
+      return 'Shared · plotdata/projects';
+    }
+    if (norm.contains('/Android/data/')) {
+      return 'App-private storage';
+    }
+    final i = norm.lastIndexOf('/');
+    return i > 0 ? norm.substring(0, i) : norm;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -300,14 +330,21 @@ class _RecentProjectTile extends StatelessWidget {
     final displayDate = lastOpened != null ? dateFormat.format(lastOpened) : '';
     final subtitle =
         displayDate.isEmpty ? entry.fileName : '${entry.fileName} · $displayDate';
+    final location = _locationLabel(entry.filePath);
+    final warnColor = Theme.of(context).colorScheme.error;
 
     return InkWell(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.folder_outlined, size: 18),
+            Icon(
+              isDuplicateName ? Icons.warning_amber_rounded : Icons.folder_outlined,
+              size: 18,
+              color: isDuplicateName ? warnColor : null,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -323,6 +360,19 @@ class _RecentProjectTile extends StatelessWidget {
                     style: const TextStyle(fontSize: 12),
                     overflow: TextOverflow.ellipsis,
                   ),
+                  Text(
+                    location,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDuplicateName ? warnColor : Colors.grey,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (isDuplicateName)
+                    Text(
+                      'Same filename in another folder — check this is the live copy',
+                      style: TextStyle(fontSize: 11, color: warnColor),
+                    ),
                 ],
               ),
             ),
