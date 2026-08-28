@@ -314,11 +314,14 @@ class DatabaseHelper {
   }
 
   /// Partial unique indexes: duplicates are only blocked among live rows.
+  ///
+  /// Only the two v17 left alone. The site and field-def indexes are created by
+  /// [_createV17Indexes] in their looser form, and must NOT be recreated here:
+  /// this runs on every open, ahead of the v17 step that drops the old names,
+  /// so reinstating the strict `(project_id, site_number)` index would throw the
+  /// moment two sites legitimately share a name under different field sets —
+  /// making the file unopenable as soon as the feature is actually used.
   static Future<void> createPartialUniqueIndexes(Database db) async {
-    await db.execute('''
-      CREATE UNIQUE INDEX IF NOT EXISTS uidx_plots_live_site
-        ON sc_plots(project_id, site_number) WHERE deleted_at IS NULL
-    ''');
     await db.execute('''
       CREATE UNIQUE INDEX IF NOT EXISTS uidx_field_sets_live_name
         ON sc_field_sets(name) WHERE deleted_at IS NULL
@@ -326,10 +329,6 @@ class DatabaseHelper {
     await db.execute('''
       CREATE UNIQUE INDEX IF NOT EXISTS uidx_named_lists_live_name
         ON sc_named_species_lists(name) WHERE deleted_at IS NULL
-    ''');
-    await db.execute('''
-      CREATE UNIQUE INDEX IF NOT EXISTS uidx_field_defs_live_name
-        ON sc_custom_field_defs(field_name) WHERE deleted_at IS NULL
     ''');
   }
 

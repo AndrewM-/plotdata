@@ -363,6 +363,57 @@ void main() {
     );
   });
 
+  test('a file with two same-named sites still reopens', () async {
+    // Regression: _migrateToV11 recreates the *old* (project_id, site_number)
+    // unique index on every open, before v17 drops it. Once the headline
+    // feature has been used - two sites sharing a name under different field
+    // sets - recreating that index violates uniqueness and the whole migration
+    // throws, leaving the file unopenable.
+    final db = await DatabaseHelper.instance.database;
+    final canopySetId = await db.insert('sc_field_sets', {
+      'name': 'Canopy intersect',
+      'created_at': '2026-08-02T00:00:00.000Z',
+    });
+    await PlotRepository.instance.insertPlot(Plot(
+      projectId: qldProjectId,
+      siteNumber: 'T1',
+      fieldSetId: canopySetId,
+    ));
+    // T1 already exists under the basal set from the fixture.
+    await DatabaseHelper.instance.close();
+
+    final reopened = await DatabaseHelper.instance.database;
+    final sites = await reopened.query('sc_plots',
+        where: "site_number = 'T1' AND deleted_at IS NULL");
+    expect(sites, hasLength(2));
+  });
+
+  test('a file with a field name reused across sets still reopens', () async {
+    // The other route into the same regression, and the one reachable without
+    // the site picker: two field sets sharing a field label (a "Scan" in both
+    // canopy and basal) is exactly what v17 set out to allow, but the old
+    // globally-unique field_name index was still being recreated on open.
+    final db = await DatabaseHelper.instance.database;
+    final groundSetId = await db.insert('sc_field_sets', {
+      'name': 'Groundcover',
+      'created_at': '2026-08-02T00:00:00.000Z',
+    });
+    await db.insert('sc_custom_field_defs', {
+      'field_name': 'total', // already used by the fixture's basal area set
+      'field_label': 'Total',
+      'field_type': 'double',
+      'is_mandatory': 0,
+      'display_order': 0,
+      'field_set_id': groundSetId,
+    });
+    await DatabaseHelper.instance.close();
+
+    final reopened = await DatabaseHelper.instance.database;
+    final defs = await reopened.query('sc_custom_field_defs',
+        where: "field_name = 'total' AND deleted_at IS NULL");
+    expect(defs, hasLength(2));
+  });
+
   test('migration is idempotent and does not re-run the backfill', () async {
     final db = await DatabaseHelper.instance.database;
 
