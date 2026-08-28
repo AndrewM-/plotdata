@@ -8,6 +8,7 @@ import '../providers/database_provider.dart';
 import '../screen_accents.dart';
 import '../repositories/database_helper.dart';
 import '../repositories/plot_repository.dart';
+import '../repositories/project_repository.dart';
 import '../services/location_service.dart';
 import '../models/plot.dart';
 
@@ -34,6 +35,15 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
   double? _latitude;
   double? _longitude;
 
+  // The site's field set, resolved from the project's default when the site is
+  // created and carried through unchanged on edit.
+  int? _fieldSetId;
+
+  // Owned by Site Detail's suspend toggle, never edited here — but updatePlot
+  // writes the whole row, so it has to be carried through or an ordinary detail
+  // edit would silently un-suspend the site.
+  bool _mandatorySuspended = false;
+
   static final _dateFormat = DateFormat('yyyy-MM-dd');
 
   bool get _canSave =>
@@ -57,6 +67,8 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
       if (plot != null && mounted) {
         _latitude = plot.latitude;
         _longitude = plot.longitude;
+        _fieldSetId = plot.fieldSetId;
+        _mandatorySuspended = plot.mandatorySuspended;
         setState(() {
           _siteNumberController.text = plot.siteNumber;
           _surveyorController.text =
@@ -101,6 +113,11 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
         final (lat, lng) = await LocationService.currentCoordinates();
         _latitude = lat;
         _longitude = lng;
+        // Resolve the project's field set onto the site now, so a later change
+        // to the project default leaves this site's schema alone.
+        _fieldSetId ??=
+            (await ProjectRepository.instance.getProjectById(widget.projectId))
+                ?.fieldSetId;
       }
 
       final plot = Plot(
@@ -117,6 +134,8 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
         createdAt: '',
         latitude: _latitude,
         longitude: _longitude,
+        fieldSetId: _fieldSetId,
+        mandatorySuspended: _mandatorySuspended,
       );
 
       int savedId;

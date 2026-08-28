@@ -183,14 +183,16 @@ void main() {
     await testDb.dispose();
   });
 
-  test('opening a v11 file adds the v12+v13+v14+v15 columns and lands on schema_version 15',
+  test('opening a v11 file adds the v12+v13+v14+v15 columns and lands on the current schema version',
       () async {
     final db = await DatabaseHelper.instance.database;
 
+    // Tracks kSchemaVersion rather than a literal: this file's job is to prove
+    // the v12–v15 columns arrive, not to pin the current version, and a literal
+    // here silently goes stale on every later bump.
     final versionRows = await db.query('sc_metadata',
         where: "key = 'schema_version'", limit: 1);
-    expect(versionRows.single['value'], '15');
-    expect(kSchemaVersion, 15);
+    expect(versionRows.single['value'], '$kSchemaVersion');
 
     final cols = (await db.rawQuery('PRAGMA table_info(sc_species_list)'))
         .map((r) => r['name'] as String)
@@ -238,7 +240,7 @@ void main() {
     final db = await DatabaseHelper.instance.database;
     final versionRows = await db.query('sc_metadata',
         where: "key = 'schema_version'", limit: 1);
-    expect(versionRows.single['value'], '15');
+    expect(versionRows.single['value'], '$kSchemaVersion');
     final cols = (await db.rawQuery('PRAGMA table_info(sc_species_list)'))
         .map((r) => r['name'] as String)
         .toSet();

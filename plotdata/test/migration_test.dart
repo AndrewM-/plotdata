@@ -199,18 +199,23 @@ void main() {
         where: "key = 'schema_version'", limit: 1);
     expect(versionRows.single['value'], '$kSchemaVersion');
 
-    // The four partial unique indexes exist.
+    // The partial unique indexes exist — two of them in the looser v17 form
+    // that admits a per-site field set.
     final indexes = await db.rawQuery(
       "SELECT name, sql FROM sqlite_master WHERE type='index' AND name LIKE 'uidx_%'",
     );
     final names = indexes.map((r) => r['name']).toSet();
     expect(names, {
-      'uidx_plots_live_site',
+      'uidx_plots_live_site_set',
       'uidx_field_sets_live_name',
       'uidx_named_lists_live_name',
-      'uidx_field_defs_live_name',
+      'uidx_field_defs_live_set_name',
+      'uidx_project_field_sets',
     });
     for (final row in indexes) {
+      // The roster index is not soft-delete scoped: rows there are removed
+      // outright when a field set stops being offered.
+      if (row['name'] == 'uidx_project_field_sets') continue;
       expect((row['sql'] as String).toLowerCase(),
           contains('where deleted_at is null'));
     }

@@ -6,7 +6,7 @@ import '../services/app_info.dart';
 
 /// Single source of truth for the schema version: written to sc_metadata by
 /// [DatabaseHelper.createSchema] / migrations and shown on the About screen.
-const int kSchemaVersion = 16;
+const int kSchemaVersion = 17;
 
 class DatabaseWriteException implements Exception {
   final String message;
@@ -203,6 +203,8 @@ class DatabaseHelper {
     // Additive; 0 = normal (fields required), 1 = suspended.
     await _addColumnIfMissing(
         db, 'sc_plots', 'mandatory_suspended', 'INTEGER NOT NULL DEFAULT 0');
+    // Schema v17: a field set is chosen per *site*, not just per project.
+    await _migrateToV17(db);
     await db.insert(
       'sc_metadata',
       {'key': 'schema_version', 'value': '$kSchemaVersion'},
@@ -331,13 +333,104 @@ class DatabaseHelper {
     ''');
   }
 
-  static Future<void> _addColumnIfMissing(
+  /// Schema v17: a field set is chosen per *site*, not just per project.
+  ///
+  /// A Queensland Secondary Regional Ecosystem transect is several different
+  /// surveys at one place — canopy intersect, tree density, basal area,
+  /// groundcover quadrats — each needing its own custom field list. They are
+  /// recorded as separate sites sharing a site name, which forces two of the
+  /// v11 unique indexes to be relaxed (see [_createV17Indexes]).
+  static Future<void> _migrateToV17(Database db) async {
+    // Adding a column with a REFERENCES clause is legal while foreign keys are
+    // on *because* its default is NULL, so no table rebuild is needed here.
+    final addedPlotFieldSet = await _addColumnIfMissing(
+        db, 'sc_plots', 'field_set_id', 'INTEGER REFERENCES sc_field_sets(id)');
+    // Short code (a word such as "Canopy" or "Basal") decorates site titles and
+    // report headings, where the full set name will not fit.
+    await _addColumnIfMissing(db, 'sc_field_sets', 'short_code', 'TEXT');
+    // Tree density and canopy intersect record individual trees, so one species
+    // legitimately repeats within a site; this lifts the duplicate-record check.
+    await _addColumnIfMissing(
+        db, 'sc_field_sets', 'allow_repeats', 'INTEGER NOT NULL DEFAULT 0');
+    // Carry-forward fields seed from the previous record in the same site (a
+    // scan or quadrat number), rather than from a fixed default_value.
+    await _addColumnIfMissing(
+        db, 'sc_custom_field_defs', 'carry_forward', 'INTEGER NOT NULL DEFAULT 0');
+
+    // Which field sets a project offers at site level, and in what report order.
+    // A row's presence is the switch — no row, not offered — which is what keeps
+    // NSW schemes out of a Queensland project. No rows for a project means the
+    // pre-v17 behaviour exactly: every site inherits the project's field set.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sc_project_field_sets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES sc_projects(id) ON DELETE CASCADE,
+        field_set_id INTEGER NOT NULL REFERENCES sc_field_sets(id),
+        report_order INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    // Resolve each existing site's field set onto the site itself, once. Sites
+    // store the resolved id rather than inheriting at read time so that editing
+    // a project's default can never retroactively change the schema a site was
+    // recorded under. Guarded on the column having just been added: re-running
+    // would be harmless but would rewrite every plot row on every app start.
+    if (addedPlotFieldSet) {
+      await db.execute('''
+        UPDATE sc_plots SET field_set_id = (
+          SELECT p.field_set_id FROM sc_projects p
+          WHERE p.id = sc_plots.project_id
+        ) WHERE field_set_id IS NULL
+      ''');
+    }
+
+    await _createV17Indexes(db);
+  }
+
+  /// The two v11 partial unique indexes that v17 supersedes, plus the roster's
+  /// own index. The superseded indexes are dropped by their old names and the
+  /// replacements created under new names, so the whole thing stays idempotent
+  /// under `IF NOT EXISTS` on every subsequent open.
+  ///
+  /// Both replacements are strictly *looser* than what they replace, so an
+  /// existing file can never fail to build them.
+  static Future<void> _createV17Indexes(Database db) async {
+    // A site name may now repeat within a project, once per field set. The
+    // COALESCE is load-bearing: SQLite treats NULLs as distinct in a unique
+    // index, so indexing the bare column would silently stop blocking duplicate
+    // sites in every project that has no field set assigned at all.
+    await db.execute('DROP INDEX IF EXISTS uidx_plots_live_site');
+    await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS uidx_plots_live_site_set
+        ON sc_plots(project_id, site_number, COALESCE(field_set_id, -1))
+        WHERE deleted_at IS NULL
+    ''');
+    // Field names were unique across *every* set, so a second set containing a
+    // "Count" or "Cover %" could not be created at all. They only need to be
+    // unique within their own set: values are keyed by field_name inside a
+    // single record, and a record belongs to one site, hence to one field set.
+    await db.execute('DROP INDEX IF EXISTS uidx_field_defs_live_name');
+    await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS uidx_field_defs_live_set_name
+        ON sc_custom_field_defs(COALESCE(field_set_id, -1), field_name)
+        WHERE deleted_at IS NULL
+    ''');
+    await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS uidx_project_field_sets
+        ON sc_project_field_sets(project_id, field_set_id)
+    ''');
+  }
+
+  /// Adds [column] when the table lacks it. Returns true when it was actually
+  /// added, so a caller can run a one-off backfill only on the upgrade itself.
+  static Future<bool> _addColumnIfMissing(
       Database db, String table, String column, String type) async {
     final info = await db.rawQuery('PRAGMA table_info($table)');
     final exists = info.any((col) => col['name'] == column);
-    if (!exists) {
-      await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
-    }
+    if (exists) return false;
+    await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+    return true;
   }
 
   Future<void> _onCreate(Database db, int version) =>
