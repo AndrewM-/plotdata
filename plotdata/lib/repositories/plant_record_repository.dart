@@ -130,12 +130,22 @@ ORDER BY pr.created_at DESC
   /// Returns true if a non-deleted record for [plotId] + [fullName] already
   /// exists with field values identical to [candidateValues].
   /// When [defs] is empty, any repeated full_name is considered a duplicate.
+  /// Whether an identical record already exists in this site.
+  ///
+  /// [allowRepeats] short-circuits the whole check for field sets that record
+  /// *individual trees* — canopy intersect, tree density — where two stems of
+  /// one species in one quadrat are a legitimate pair of rows rather than a
+  /// double entry. Left off, the carry-forward scan/quadrat number takes part in
+  /// the comparison, so the same species in different quadrats passes while a
+  /// genuine double entry in one quadrat is still caught.
   Future<bool> findDuplicateRecord(
     int plotId,
     String fullName,
     Map<String, String> candidateValues,
-    List<CustomFieldDef> defs,
-  ) async {
+    List<CustomFieldDef> defs, {
+    bool allowRepeats = false,
+  }) async {
+    if (allowRepeats) return false;
     final db = await DatabaseHelper.instance.database;
     final rows = await db.query(
       'sc_plant_records',

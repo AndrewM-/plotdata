@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/custom_field_def.dart';
+import '../models/field_set.dart';
 import '../models/plant_record.dart';
 import '../models/plot.dart';
 import '../models/project.dart';
@@ -180,6 +183,10 @@ final customFieldDefsProvider = FutureProvider<List<CustomFieldDef>>((ref) async
 
 /// Defs for the field set assigned to [projectId]. Returns [] when the project
 /// has no field set assigned, or the project is not found.
+///
+/// Since v17 a *site* carries its own field set, so record entry reads
+/// [customFieldDefsForSiteProvider] instead. This one remains for the places
+/// that are genuinely project-scoped and have no site in hand.
 final customFieldDefsForProjectProvider =
     FutureProvider.family<List<CustomFieldDef>, int>((ref, projectId) async {
   ref.watch(databaseChangeProvider);
@@ -194,6 +201,36 @@ final customFieldDefsForProjectProvider =
   if (projectRows.isEmpty) return [];
   final fieldSetId = projectRows.first['field_set_id'] as int?;
   if (fieldSetId == null) return [];
+  return _defsForFieldSet(db, fieldSetId);
+});
+
+/// Defs for the field set attached to [plotId] — the schema that site's records
+/// were captured under.
+///
+/// A site's `field_set_id` is resolved and stored when the site is created, so
+/// this deliberately does *not* fall back to the project's current field set: a
+/// site recorded under one scheme must keep rendering under that scheme even if
+/// the project default is changed afterwards. Returns [] when the site has no
+/// field set (a project that never had one), or the site is not found.
+final customFieldDefsForSiteProvider =
+    FutureProvider.family<List<CustomFieldDef>, int>((ref, plotId) async {
+  ref.watch(databaseChangeProvider);
+  final db = await DatabaseHelper.instance.database;
+  final plotRows = await db.query(
+    'sc_plots',
+    columns: ['field_set_id'],
+    where: 'id = ? AND deleted_at IS NULL',
+    whereArgs: [plotId],
+    limit: 1,
+  );
+  if (plotRows.isEmpty) return [];
+  final fieldSetId = plotRows.first['field_set_id'] as int?;
+  if (fieldSetId == null) return [];
+  return _defsForFieldSet(db, fieldSetId);
+});
+
+Future<List<CustomFieldDef>> _defsForFieldSet(
+    DatabaseExecutor db, int fieldSetId) async {
   final rows = await db.query(
     'sc_custom_field_defs',
     where: 'field_set_id = ? AND deleted_at IS NULL',
@@ -201,4 +238,52 @@ final customFieldDefsForProjectProvider =
     orderBy: 'display_order ASC',
   );
   return rows.map(CustomFieldDef.fromMap).toList();
+}
+
+/// Custom values from the most recently created live record in [plotId], used
+/// to seed carry-forward fields on the next record.
+///
+/// Watches [databaseChangeProvider], so it refreshes as each record is saved —
+/// and because the entry form is mounted only while a species is selected, the
+/// form is rebuilt (and re-seeded) after every save with these values already
+/// current. Empty for a site with no records yet, which is what makes a
+/// carry-forward field fall back to its configured default.
+final lastRecordValuesProvider =
+    FutureProvider.family<Map<String, String>, int>((ref, plotId) async {
+  ref.watch(databaseChangeProvider);
+  final db = await DatabaseHelper.instance.database;
+  final rows = await db.query(
+    'sc_plant_records',
+    columns: ['custom_values_json'],
+    where: 'plot_id = ? AND deleted_at IS NULL',
+    whereArgs: [plotId],
+    orderBy: 'id DESC',
+    limit: 1,
+  );
+  if (rows.isEmpty) return const {};
+  final json = rows.first['custom_values_json'] as String?;
+  if (json == null || json.isEmpty) return const {};
+  try {
+    final decoded = jsonDecode(json);
+    if (decoded is! Map) return const {};
+    return decoded.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''));
+  } catch (_) {
+    // A malformed value blob must not break entry — treat it as no history.
+    return const {};
+  }
+});
+
+/// The field set attached to [plotId], for site titles and entry behaviour
+/// (repeat records, carry-forward). Null when the site has no field set.
+final fieldSetForSiteProvider =
+    FutureProvider.family<FieldSet?, int>((ref, plotId) async {
+  ref.watch(databaseChangeProvider);
+  final db = await DatabaseHelper.instance.database;
+  final rows = await db.rawQuery('''
+    SELECT fs.* FROM sc_plots p
+    JOIN sc_field_sets fs ON fs.id = p.field_set_id
+    WHERE p.id = ? AND p.deleted_at IS NULL AND fs.deleted_at IS NULL
+    LIMIT 1
+  ''', [plotId]);
+  return rows.isEmpty ? null : FieldSet.fromMap(rows.first);
 });

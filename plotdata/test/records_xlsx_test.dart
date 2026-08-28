@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plotdata/models/custom_field_def.dart';
+import 'package:plotdata/models/field_set.dart';
 import 'package:plotdata/services/backup_service.dart';
 
 /// The final-export spreadsheet (`records.xlsx`) is hand-built OOXML zipped with
@@ -36,14 +37,21 @@ void main() {
             'survey_date': '2026-06-15',
             'latitude': -35.123456789,
             'longitude': 149.987654321,
+            // Since v17 the *site* carries the field set, not the project.
+            'field_set_id': 10,
             'deleted_at': null,
           },
           {
             'id': 101,
             'site_number': '002',
+            'field_set_id': 10,
             'deleted_at': '2026-02-01T00:00:00Z', // deleted site → excluded
           },
         ],
+      },
+      fieldSetsById: {10: const FieldSet(name: 'Groundcover')},
+      reportOrdersByProject: const {
+        1: {10: 1}
       },
       recordsByPlot: {
         100: [
@@ -137,5 +145,102 @@ void main() {
     final s = sheet(build());
     expect(s, isNot(contains('Deleted record')));
     expect(s, isNot(contains('<t xml:space="preserve">002</t>')));
+  });
+
+  test('the site\'s field set gets its own column', () {
+    final s = sheet(build());
+    expect(s, contains('<t xml:space="preserve">Field set</t>'));
+    expect(s, contains('<t xml:space="preserve">Groundcover</t>'));
+  });
+
+  // A Queensland secondary transect: several sites share a site name, each
+  // recording a different survey with its own field list.
+  group('several field sets in one project', () {
+    Archive buildMixed() {
+      final bytes = BackupService.buildRecordsXlsx(
+        projects: [
+          {'id': 1, 'project_name': 'QLD', 'deleted_at': null}
+        ],
+        plotsByProject: {
+          1: [
+            // Deliberately out of report order in the source data.
+            {
+              'id': 200,
+              'site_number': 'T1',
+              'field_set_id': 20, // Basal, report order 2
+              'deleted_at': null
+            },
+            {
+              'id': 201,
+              'site_number': 'T1',
+              'field_set_id': 10, // Canopy, report order 1
+              'deleted_at': null
+            },
+          ],
+        },
+        recordsByPlot: {
+          200: [
+            {
+              'id': 1,
+              'genus': 'Eucalyptus',
+              'full_name': 'Eucalyptus crebra',
+              'custom_values_json': '{"total":"2.5","scan":"1"}',
+              'specimen_collected': 0,
+              'deleted_at': null,
+            }
+          ],
+          201: [
+            {
+              'id': 2,
+              'genus': 'Corymbia',
+              'full_name': 'Corymbia citriodora',
+              'custom_values_json': '{"start":"4.2","scan":"1"}',
+              'specimen_collected': 0,
+              'deleted_at': null,
+            }
+          ],
+        },
+        defsByFieldSet: {
+          // "scan" is shared by both sets and must collapse to one column.
+          10: [def('scan', 'Scan', 0), def('start', 'Start', 1)],
+          20: [def('scan', 'Scan', 0), def('total', 'Total', 1)],
+        },
+        speciesByFullName: const {},
+        fieldSetsById: {
+          10: const FieldSet(name: 'Canopy intersect', shortCode: 'Canopy'),
+          20: const FieldSet(name: 'Basal area', shortCode: 'Basal'),
+        },
+        reportOrdersByProject: const {
+          1: {10: 1, 20: 2}
+        },
+      );
+      return ZipDecoder().decodeBytes(bytes);
+    }
+
+    test('columns are the union of every set in use, shared names collapsing',
+        () {
+      final s = sheet(buildMixed());
+      for (final h in ['Scan', 'Start', 'Total']) {
+        expect(s, contains('<t xml:space="preserve">$h</t>'));
+      }
+      // One "Scan" column, not two.
+      expect('<t xml:space="preserve">Scan</t>'.allMatches(s).length, 1);
+    });
+
+    test('custom columns follow report order, not insertion order', () {
+      final s = sheet(buildMixed());
+      // Canopy is report order 1, so Start precedes Total in the header.
+      expect(s.indexOf('<t xml:space="preserve">Start</t>'),
+          lessThan(s.indexOf('<t xml:space="preserve">Total</t>')));
+    });
+
+    test('each row fills only its own set\'s columns', () {
+      final s = sheet(buildMixed());
+      // Both records are present and carry their own values.
+      expect(s, contains('<t xml:space="preserve">4.2</t>'));
+      expect(s, contains('<t xml:space="preserve">2.5</t>'));
+      expect(s, contains('<t xml:space="preserve">Canopy intersect</t>'));
+      expect(s, contains('<t xml:space="preserve">Basal area</t>'));
+    });
   });
 }

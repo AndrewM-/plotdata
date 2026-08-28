@@ -187,9 +187,8 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
     }
 
     try {
-      final projectId = ref.read(currentProjectProvider) ?? 0;
       final defs =
-          ref.read(customFieldDefsForProjectProvider(projectId)).valueOrNull ??
+          ref.read(customFieldDefsForSiteProvider(widget.plotId)).valueOrNull ??
           [];
       final fullName = speciesData['full_name'] as String;
 
@@ -200,7 +199,12 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
           _formKey.currentState?.values ?? const <String, String>{};
 
       final isDuplicate = await PlantRecordRepository.instance
-          .findDuplicateRecord(widget.plotId, fullName, values, defs);
+          .findDuplicateRecord(widget.plotId, fullName, values, defs,
+              allowRepeats: ref
+                      .read(fieldSetForSiteProvider(widget.plotId))
+                      .valueOrNull
+                      ?.allowRepeats ??
+                  false);
       if (isDuplicate) {
         setState(() {
           _duplicateError = '"$fullName" is already recorded with these values';
@@ -365,9 +369,8 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
       }
     });
 
-    final projectId = ref.watch(currentProjectProvider) ?? 0;
     final defs =
-        ref.watch(customFieldDefsForProjectProvider(projectId)).valueOrNull ??
+        ref.watch(customFieldDefsForSiteProvider(widget.plotId)).valueOrNull ??
         [];
     final suspended = ref.watch(siteMandatorySuspendedProvider);
     final hasText = _controller.text.trim().isNotEmpty;
@@ -445,6 +448,13 @@ class _SpeciesAutocompleteState extends ConsumerState<SpeciesAutocomplete> {
               key: _formKey,
               defs: defs,
               fieldsActive: !suspended,
+              // Seeds carry-forward fields from the site's last record. The
+              // form is disposed on every species selection, so it re-seeds
+              // from a value this provider has already refreshed post-save.
+              carryForwardValues: ref
+                      .watch(lastRecordValuesProvider(widget.plotId))
+                      .valueOrNull ??
+                  const {},
               onChanged: (_) => setState(() => _duplicateError = null),
             ),
           ],

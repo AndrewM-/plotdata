@@ -36,7 +36,7 @@ class _PlantRecordsListState extends ConsumerState<PlantRecordsList> {
     final recordsAsync = ref.watch(plantRecordsProvider);
 
     final defs = ref
-        .watch(customFieldDefsForProjectProvider(widget.projectId))
+        .watch(customFieldDefsForSiteProvider(widget.siteId))
         .valueOrNull ?? [];
 
     return recordsAsync.when(
@@ -155,11 +155,16 @@ class _RecordTile extends StatelessWidget {
 
     // Append abbreviated custom field values in def display order — only when
     // the field set is meant to be shown (entry panel collapsed).
-    if (showCustomFields && defs.isNotEmpty && record.customValuesJson != null) {
+    //
+    // Carry-forward fields are the exception and always show: a set that allows
+    // repeats produces runs of rows with the same species name, and the scan or
+    // quadrat number is the only thing distinguishing them.
+    if (defs.isNotEmpty && record.customValuesJson != null) {
       try {
         final values =
             jsonDecode(record.customValuesJson!) as Map<String, dynamic>;
         for (final def in defs) {
+          if (!showCustomFields && !def.carryForward) continue;
           final value = values[def.fieldName];
           if (value != null && value.toString().isNotEmpty) {
             final abbrev = def.fieldLabel.length > 4

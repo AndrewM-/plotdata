@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plotdata/models/plot.dart';
 import 'package:plotdata/models/project.dart';
+import 'package:plotdata/repositories/field_set_repository.dart';
 import 'package:plotdata/repositories/plot_repository.dart';
 import 'package:plotdata/repositories/project_repository.dart';
 
@@ -79,5 +80,82 @@ void main() {
     final plot = await PlotRepository.instance.getPlotById(id);
     expect(plot!.latitude, isNull);
     expect(plot.longitude, isNull);
+  });
+
+  // The same behaviour migration_v17_test proves on an upgraded file, checked
+  // here on a schema built fresh by createSchema — the two are separate code
+  // paths and only this one runs on a new install.
+  group('field set per site', () {
+    late int canopyId;
+    late int basalId;
+
+    setUp(() async {
+      canopyId =
+          await FieldSetRepository.instance.createFieldSet('Canopy intersect');
+      basalId = await FieldSetRepository.instance.createFieldSet('Basal area');
+    });
+
+    test('one site name may repeat, once per field set', () async {
+      final a = await PlotRepository.instance.insertPlot(
+          Plot(projectId: projectId, siteNumber: 'T1', fieldSetId: canopyId));
+      final b = await PlotRepository.instance.insertPlot(
+          Plot(projectId: projectId, siteNumber: 'T1', fieldSetId: basalId));
+      expect(a, isNot(b));
+      expect(await PlotRepository.instance.getPlotsForProject(projectId),
+          hasLength(2));
+    });
+
+    test('the same name under the same set is still a duplicate', () async {
+      await PlotRepository.instance.insertPlot(
+          Plot(projectId: projectId, siteNumber: 'T1', fieldSetId: canopyId));
+      expect(
+        () => PlotRepository.instance.insertPlot(
+            Plot(projectId: projectId, siteNumber: 'T1', fieldSetId: canopyId)),
+        throwsA(isA<DuplicateSiteException>()),
+      );
+    });
+
+    test('a named site still collides with a field-set-less one of that name',
+        () async {
+      // COALESCE(field_set_id, -1) is what stops the null side being treated as
+      // distinct from every other null.
+      await PlotRepository.instance
+          .insertPlot(Plot(projectId: projectId, siteNumber: 'T1'));
+      expect(
+        () => PlotRepository.instance
+            .insertPlot(Plot(projectId: projectId, siteNumber: 'T1')),
+        throwsA(isA<DuplicateSiteException>()),
+      );
+      // But one carrying a set is a different site.
+      final id = await PlotRepository.instance.insertPlot(
+          Plot(projectId: projectId, siteNumber: 'T1', fieldSetId: canopyId));
+      expect(id, greaterThan(0));
+    });
+
+    test('field set round-trips, and updatePlot preserves it', () async {
+      final id = await PlotRepository.instance.insertPlot(Plot(
+        projectId: projectId,
+        siteNumber: 'T1',
+        fieldSetId: canopyId,
+        mandatorySuspended: true,
+      ));
+      var plot = await PlotRepository.instance.getPlotById(id);
+      expect(plot!.fieldSetId, canopyId);
+      expect(plot.mandatorySuspended, isTrue);
+
+      // An ordinary details edit must not silently drop either.
+      await PlotRepository.instance.updatePlot(Plot(
+        id: id,
+        projectId: projectId,
+        siteNumber: 'T1',
+        surveyor: 'A. Mitchell',
+        fieldSetId: plot.fieldSetId,
+        mandatorySuspended: plot.mandatorySuspended,
+      ));
+      plot = await PlotRepository.instance.getPlotById(id);
+      expect(plot!.surveyor, 'A. Mitchell');
+      expect(plot.fieldSetId, canopyId);
+      expect(plot.mandatorySuspended, isTrue);
+    });
   });
 }

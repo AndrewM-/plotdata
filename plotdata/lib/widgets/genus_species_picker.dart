@@ -90,7 +90,7 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
     setState(() => _isSaving = true);
     try {
       final projectId = ref.read(currentProjectProvider) ?? 0;
-      final defs = ref.read(customFieldDefsForProjectProvider(projectId)).valueOrNull ?? [];
+      final defs = ref.read(customFieldDefsForSiteProvider(widget.plotId)).valueOrNull ?? [];
 
       // Free-text species not yet in sc_species_list: insert it first so
       // insertPlantRecord's global_use_count UPDATE can find it.
@@ -112,7 +112,12 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
           _formKey.currentState?.values ?? const <String, String>{};
 
       final isDuplicate = await PlantRecordRepository.instance
-          .findDuplicateRecord(widget.plotId, fullName, values, defs);
+          .findDuplicateRecord(widget.plotId, fullName, values, defs,
+              allowRepeats: ref
+                      .read(fieldSetForSiteProvider(widget.plotId))
+                      .valueOrNull
+                      ?.allowRepeats ??
+                  false);
       if (isDuplicate) {
         setState(() {
           _duplicateError = '"$fullName" is already recorded with these values';
@@ -181,8 +186,7 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
       }
     });
 
-    final projectId = ref.watch(currentProjectProvider) ?? 0;
-    final defs = ref.watch(customFieldDefsForProjectProvider(projectId)).valueOrNull ?? [];
+    final defs = ref.watch(customFieldDefsForSiteProvider(widget.plotId)).valueOrNull ?? [];
     final suspended = ref.watch(siteMandatorySuspendedProvider);
 
     return Column(
@@ -335,6 +339,13 @@ class _GenusSpeciesPickerState extends ConsumerState<GenusSpeciesPicker> {
               key: _formKey,
               defs: defs,
               fieldsActive: !suspended,
+              // Seeds carry-forward fields from the site's last record. The
+              // form is disposed on every species selection, so it re-seeds
+              // from a value this provider has already refreshed post-save.
+              carryForwardValues: ref
+                      .watch(lastRecordValuesProvider(widget.plotId))
+                      .valueOrNull ??
+                  const {},
               onChanged: (_) => setState(() => _duplicateError = null),
             ),
           ],

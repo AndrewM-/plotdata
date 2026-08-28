@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import '../models/plot.dart';
 import '../models/project.dart';
+import '../providers/database_provider.dart';
 import '../repositories/plot_repository.dart';
 import '../repositories/project_repository.dart';
 
@@ -99,7 +100,17 @@ class _SiteDisplayScreenState extends ConsumerState<SiteDisplayScreen>
   @override
   Widget build(BuildContext context) {
     final siteNumber = _plot?.siteNumber ?? '…';
-    final projectName = _project?.projectName ?? '';
+    // This screen exists to make the site number readable across a plot, so the
+    // survey type rides on the small header line rather than shrinking the
+    // number it is there to display.
+    final plotId = _plot?.id;
+    final fieldSet = plotId == null
+        ? null
+        : ref.watch(fieldSetForSiteProvider(plotId)).valueOrNull;
+    final header = [
+      if ((_project?.projectName ?? '').isNotEmpty) _project!.projectName,
+      if ((fieldSet?.label ?? '').isNotEmpty) fieldSet!.label,
+    ].join('  ·  ');
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -112,7 +123,7 @@ class _SiteDisplayScreenState extends ConsumerState<SiteDisplayScreen>
             children: [
               const SizedBox(height: 8),
               Text(
-                projectName,
+                header,
                 style: const TextStyle(
                   fontSize: 14,
                   color: Color(0xFFAAAAAA),

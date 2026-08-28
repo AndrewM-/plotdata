@@ -8,8 +8,10 @@ import '../providers/database_provider.dart';
 import '../screen_accents.dart';
 import '../repositories/database_helper.dart';
 import '../repositories/plot_repository.dart';
+import '../repositories/project_field_set_repository.dart';
 import '../repositories/project_repository.dart';
 import '../services/location_service.dart';
+import '../models/field_set.dart';
 import '../models/plot.dart';
 
 class SiteEntryScreen extends ConsumerStatefulWidget {
@@ -36,8 +38,17 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
   double? _longitude;
 
   // The site's field set, resolved from the project's default when the site is
-  // created and carried through unchanged on edit.
+  // created, or picked from the project's roster.
   int? _fieldSetId;
+
+  /// The field sets this project offers at site level, in report order. Empty
+  /// means the project was never opted in, so no picker is shown and the site
+  /// simply inherits the project's field set — the pre-v17 behaviour.
+  List<FieldSet> _roster = [];
+
+  /// Live record count, used to warn before changing the set under existing
+  /// records. Zero for a new site.
+  int _recordCount = 0;
 
   // Owned by Site Detail's suspend toggle, never edited here — but updatePlot
   // writes the whole row, so it has to be carried through or an ordinary detail
@@ -62,7 +73,13 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
     final prefs = await SharedPreferences.getInstance();
     final lastSurveyor = prefs.getString('last_surveyor') ?? '';
 
+    final roster = await ProjectFieldSetRepository.instance
+        .getRosterFieldSets(widget.projectId);
+    if (mounted) setState(() => _roster = roster);
+
     if (widget.siteId != null) {
+      _recordCount =
+          await PlotRepository.instance.getPlantRecordCount(widget.siteId!);
       final plot = await PlotRepository.instance.getPlotById(widget.siteId!);
       if (plot != null && mounted) {
         _latitude = plot.latitude;
@@ -85,6 +102,41 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
         _surveyorController.text = lastSurveyor;
       });
     }
+  }
+
+  /// Changes the site's field set, warning first when records already exist.
+  ///
+  /// Nothing is destroyed by the change: values live in each record's
+  /// `custom_values_json` keyed by field name, so fields absent from the new set
+  /// simply stop being displayed and reappear if the set is changed back.
+  Future<void> _changeFieldSet(int? newId) async {
+    if (newId == _fieldSetId) return;
+    if (_recordCount > 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Change field set?'),
+          content: Text(
+            'This site already has $_recordCount '
+            '${_recordCount == 1 ? 'record' : 'records'}. Changing its field '
+            'set means those records are shown and exported under the new '
+            "set's fields.\n\n"
+            'Values recorded against fields that are not in the new set are '
+            'hidden, not deleted — changing back restores them.',
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Change')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    setState(() => _fieldSetId = newId);
   }
 
   Future<void> _pickDate() async {
@@ -258,6 +310,32 @@ class _SiteEntryScreenState extends ConsumerState<SiteEntryScreen> {
               textCapitalization: TextCapitalization.characters,
               autofocus: widget.siteId == null,
             ),
+            // Only shown once a project has numbered the sets it offers. With
+            // no roster the site silently inherits the project's field set,
+            // exactly as before v17.
+            if (_roster.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              DropdownButtonFormField<int?>(
+                initialValue:
+                    _roster.any((s) => s.id == _fieldSetId) ? _fieldSetId : null,
+                decoration: const InputDecoration(
+                  labelText: 'Survey type',
+                  helperText: 'Which field list this site records',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('None'),
+                  ),
+                  ..._roster.map((s) => DropdownMenuItem<int?>(
+                        value: s.id,
+                        child: Text(s.label),
+                      )),
+                ],
+                onChanged: _changeFieldSet,
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _surveyorController,

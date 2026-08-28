@@ -5,16 +5,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/custom_field_def.dart';
+import '../models/field_set.dart';
 import '../models/photo_record.dart';
 import '../models/plant_record.dart';
 import '../models/plot.dart';
 import '../providers/database_provider.dart';
+import '../repositories/field_set_repository.dart';
 import '../repositories/photo_repository.dart';
 import '../repositories/plant_record_repository.dart';
 import '../repositories/plot_repository.dart';
+import '../repositories/project_field_set_repository.dart';
 import '../repositories/project_repository.dart';
 import '../screen_accents.dart';
+import '../site_title.dart';
 import '../widgets/photo_viewer_page.dart';
+
+/// Sites whose field set is not in the project's roster sort after every
+/// numbered one, rather than jumping to the front on a 0.
+const int _unnumberedReportOrder = 1 << 30;
 
 /// In-app, read-only "photo report": the same information as the exported HTML
 /// report (sites → records with their photos shown in context), but rendered
@@ -35,7 +43,18 @@ class _SiteData {
   final Plot plot;
   final List<PhotoRecord> photos;
   final List<_RecordData> records;
-  const _SiteData(this.plot, this.photos, this.records);
+
+  /// This site's own field defs. Since v17 sites in one project can carry
+  /// different field sets, so the custom-value labels are per site, not per
+  /// project.
+  final List<CustomFieldDef> defs;
+
+  /// The site's field set, for the "site — Canopy" heading. Null when the
+  /// project has no field set at all.
+  final FieldSet? fieldSet;
+
+  const _SiteData(
+      this.plot, this.photos, this.records, this.defs, this.fieldSet);
 }
 
 class _RecordData {
@@ -47,7 +66,6 @@ class _RecordData {
 class _ProjectReportScreenState extends ConsumerState<ProjectReportScreen> {
   String _projectName = '';
   List<_SiteData> _sites = [];
-  List<CustomFieldDef> _defs = [];
   bool _loading = true;
 
   // Filters. Kept as independent toggles so more can be added later; the first
@@ -63,16 +81,35 @@ class _ProjectReportScreenState extends ConsumerState<ProjectReportScreen> {
   Future<void> _load() async {
     final project =
         await ProjectRepository.instance.getProjectById(widget.projectId);
-    final defs =
-        await ref.read(customFieldDefsForProjectProvider(widget.projectId).future);
+    // Sites are grouped by name, then ordered by the project's report order, so
+    // surveys collected in any order at a site still report consistently. Ties
+    // on the number fall back to the set name.
+    final reportOrders = await ProjectFieldSetRepository.instance
+        .getReportOrders(widget.projectId);
+    final fieldSets = {
+      for (final s in await FieldSetRepository.instance.getFieldSets())
+        s.id!: s,
+    };
+    int orderOf(Plot p) =>
+        reportOrders[p.fieldSetId] ?? _unnumberedReportOrder;
     final plots =
         await PlotRepository.instance.getPlotsForProject(widget.projectId)
-          ..sort((a, b) => a.siteNumber
-              .toLowerCase()
-              .compareTo(b.siteNumber.toLowerCase()));
+          ..sort((a, b) {
+            final byName = a.siteNumber
+                .toLowerCase()
+                .compareTo(b.siteNumber.toLowerCase());
+            if (byName != 0) return byName;
+            final byOrder = orderOf(a).compareTo(orderOf(b));
+            if (byOrder != 0) return byOrder;
+            return (fieldSets[a.fieldSetId]?.name ?? '')
+                .toLowerCase()
+                .compareTo((fieldSets[b.fieldSetId]?.name ?? '').toLowerCase());
+          });
 
     final sites = <_SiteData>[];
     for (final plot in plots) {
+      final defs =
+          await ref.read(customFieldDefsForSiteProvider(plot.id!).future);
       final records =
           await PlantRecordRepository.instance.getRecordsForPlot(plot.id!)
             ..sort((a, b) =>
@@ -87,13 +124,13 @@ class _ProjectReportScreenState extends ConsumerState<ProjectReportScreen> {
         for (var i = 0; i < records.length; i++)
           _RecordData(records[i], recordPhotos[i]),
       ];
-      sites.add(_SiteData(plot, sitePhotos, recData));
+      sites.add(_SiteData(
+          plot, sitePhotos, recData, defs, fieldSets[plot.fieldSetId]));
     }
 
     if (!mounted) return;
     setState(() {
       _projectName = project?.projectName ?? '';
-      _defs = defs;
       _sites = sites;
       _loading = false;
     });
@@ -209,7 +246,7 @@ class _ProjectReportScreenState extends ConsumerState<ProjectReportScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(plot.siteNumber,
+            Text(siteTitle(plot.siteNumber, s.fieldSet),
                 style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.bold,
@@ -231,14 +268,14 @@ class _ProjectReportScreenState extends ConsumerState<ProjectReportScreen> {
                     style: TextStyle(color: Colors.grey)),
               )
             else
-              ...records.map(_buildRecord),
+              ...records.map((r) => _buildRecord(r, s.defs)),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildRecord(_RecordData rd) {
+  Widget _buildRecord(_RecordData rd, List<CustomFieldDef> defs) {
     final r = rd.record;
     final badges = <Widget>[];
     if (r.nameConfidence.trim().isNotEmpty) {
@@ -250,7 +287,7 @@ class _ProjectReportScreenState extends ConsumerState<ProjectReportScreen> {
 
     final values = _parseValues(r.customValuesJson);
     final customLine = <String>[];
-    for (final d in _defs) {
+    for (final d in defs) {
       final v = values[d.fieldName];
       if (v != null && v.isNotEmpty) customLine.add('${d.fieldLabel}: $v');
     }

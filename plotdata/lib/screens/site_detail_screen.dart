@@ -6,6 +6,7 @@ import '../models/plot.dart';
 import '../models/project.dart';
 import '../providers/database_provider.dart';
 import '../screen_accents.dart';
+import '../site_title.dart';
 import '../repositories/plot_repository.dart';
 import '../repositories/project_repository.dart';
 import '../services/file_service.dart';
@@ -127,7 +128,13 @@ class _SiteDetailScreenState extends ConsumerState<SiteDetailScreen> {
     final recordsAsync = ref.watch(plantRecordsProvider);
     final mandatorySuspended = ref.watch(siteMandatorySuspendedProvider);
 
-    final siteNumber = _plot?.siteNumber ?? '…';
+    final plotId = _plot?.id;
+    final fieldSet = plotId == null
+        ? null
+        : ref.watch(fieldSetForSiteProvider(plotId)).valueOrNull;
+    final siteNumber = _plot == null
+        ? '…'
+        : siteTitle(_plot!.siteNumber, fieldSet);
     final projectName = _project?.projectName ?? '';
 
     return Scaffold(

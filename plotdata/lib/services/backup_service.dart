@@ -8,10 +8,15 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/custom_field_def.dart';
+import '../models/field_set.dart';
 import '../repositories/database_helper.dart';
 import '../repositories/metadata_repository.dart';
 import 'app_info.dart';
 import 'file_service.dart';
+
+/// Sites whose field set is not in the project's roster sort after every
+/// numbered one, rather than jumping to the front on a 0.
+const int _unnumberedReportOrder = 1 << 30;
 
 class BackupStats {
   final int projectCount;
@@ -162,6 +167,20 @@ class BackupService {
       (defsByFieldSet[fieldSetId] ??= []).add(CustomFieldDef.fromMap(row));
     }
 
+    // Field sets themselves (for short codes in site headings) and each
+    // project's roster (for report order). Since v17 the sites of one project
+    // can carry different field sets, so both are needed to group and order the
+    // report the way the surveys are meant to be read.
+    final fieldSetsById = {
+      for (final row in await db.query('sc_field_sets'))
+        row['id'] as int: FieldSet.fromMap(row),
+    };
+    final reportOrdersByProject = <int, Map<int, int>>{};
+    for (final row in await db.query('sc_project_field_sets')) {
+      (reportOrdersByProject[row['project_id'] as int] ??=
+          {})[row['field_set_id'] as int] = row['report_order'] as int;
+    }
+
     // Scope everything to the one project being exported. The selected project
     // is always live, but soft-deleted sites/records below it are still carried
     // (the backup is a complete archive of that project).
@@ -285,6 +304,8 @@ class BackupService {
         recordsByPlot: recordsByPlot,
         defsByFieldSet: defsByFieldSet,
         exportedAt: now,
+        fieldSetsById: fieldSetsById,
+        reportOrdersByProject: reportOrdersByProject,
         appVersion: appVersion,
         sourceFile: sourceFile,
       );
@@ -314,6 +335,8 @@ class BackupService {
         recordsByPlot: recordsByPlot,
         defsByFieldSet: defsByFieldSet,
         speciesByFullName: speciesByFullName,
+        fieldSetsById: fieldSetsById,
+        reportOrdersByProject: reportOrdersByProject,
       );
       tempXlsx = File(p.join(tempDir.path, '_plotdata_records_tmp.xlsx'));
       await tempXlsx.writeAsBytes(xlsxBytes);
@@ -391,8 +414,9 @@ class BackupService {
     if (projectRows.isEmpty) return null;
     final project = projectRows.first;
 
-    // Live sites, ordered by site number.
-    final plots = await db.query('sc_plots',
+    // Live sites. Sorted below, once the roster is known, so the several survey
+    // types recorded under one site name group together in report order.
+    final plotRows = await db.query('sc_plots',
         where: 'project_id = ? AND deleted_at IS NULL',
         whereArgs: [projectId],
         orderBy: 'site_number ASC');
@@ -436,16 +460,27 @@ class BackupService {
       (recPhotosByRecord[ph['record_id'] as int] ??= []).add(ph);
     }
 
-    // Field-set definitions for the project (labels for custom values).
-    final fieldSetId = project['field_set_id'] as int?;
-    final defs = <CustomFieldDef>[];
-    if (fieldSetId != null) {
-      final defRows = await db.query('sc_custom_field_defs',
-          where: 'field_set_id = ? AND deleted_at IS NULL',
-          whereArgs: [fieldSetId],
-          orderBy: 'display_order ASC');
-      defs.addAll(defRows.map(CustomFieldDef.fromMap));
+    // Field-set definitions, keyed by set: since v17 each *site* carries its own
+    // field set, so the labels for a record's custom values depend on which site
+    // it belongs to, not on the project.
+    final defRows = await db.query('sc_custom_field_defs',
+        where: 'deleted_at IS NULL', orderBy: 'display_order ASC');
+    final defsByFieldSet = <int, List<CustomFieldDef>>{};
+    for (final row in defRows) {
+      final setId = row['field_set_id'] as int?;
+      if (setId == null) continue;
+      (defsByFieldSet[setId] ??= []).add(CustomFieldDef.fromMap(row));
     }
+    final fieldSetsById = {
+      for (final row in await db.query('sc_field_sets'))
+        row['id'] as int: FieldSet.fromMap(row),
+    };
+    final reportOrders = <int, int>{
+      for (final row in await db.query('sc_project_field_sets',
+          where: 'project_id = ?', whereArgs: [projectId]))
+        row['field_set_id'] as int: row['report_order'] as int,
+    };
+    final plots = sortSitesForReport(plotRows, reportOrders, fieldSetsById);
 
     // Copy each referenced live photo into sites/ or records/ (skip if already
     // there or its source file is gone), tracking which basenames ended up
@@ -497,7 +532,8 @@ class BackupService {
       recordsByPlot: recordsByPlot,
       plotPhotosByPlot: plotPhotosByPlot,
       recPhotosByRecord: recPhotosByRecord,
-      defs: defs,
+      defsByFieldSet: defsByFieldSet,
+      fieldSetsById: fieldSetsById,
       sitePhotosPresent: sitePhotosPresent,
       recordPhotosPresent: recordPhotosPresent,
       generatedAt: DateTime.now(),
@@ -525,7 +561,8 @@ class BackupService {
     required Map<int, List<Map<String, dynamic>>> recordsByPlot,
     required Map<int, List<Map<String, dynamic>>> plotPhotosByPlot,
     required Map<int, List<Map<String, dynamic>>> recPhotosByRecord,
-    required List<CustomFieldDef> defs,
+    required Map<int, List<CustomFieldDef>> defsByFieldSet,
+    required Map<int, FieldSet> fieldSetsById,
     required Set<String> sitePhotosPresent,
     required Set<String> recordPhotosPresent,
     required DateTime generatedAt,
@@ -536,8 +573,6 @@ class BackupService {
     final generatedLabel =
         DateFormat('yyyy-MM-dd HH:mm').format(generatedAt.toUtc());
     final generatedIso = generatedAt.toUtc().toIso8601String();
-    final defNames = {for (final d in defs) d.fieldName};
-
     var recordCount = 0;
     for (final plot in plots) {
       recordCount += (recordsByPlot[plot['id'] as int] ?? const []).length;
@@ -577,9 +612,15 @@ class BackupService {
 
     for (final site in plots) {
       final plotId = site['id'] as int;
+      // Each site renders under its own field set's labels.
+      final siteSetId = site['field_set_id'] as int?;
+      final defs = siteSetId == null
+          ? const <CustomFieldDef>[]
+          : (defsByFieldSet[siteSetId] ?? const <CustomFieldDef>[]);
+      final defNames = {for (final d in defs) d.fieldName};
       b.writeln('<section class="site">');
       b.writeln('<h2 class="site-title">'
-          '${_escapeHtml(site['site_number'] as String? ?? '')}</h2>');
+          '${_escapeHtml(siteHeading(site, fieldSetsById))}</h2>');
 
       final meta = <String>[];
       final surveyor = (site['surveyor'] as String?)?.trim() ?? '';
@@ -742,12 +783,49 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.25rem; }
   /// are alphabetical by scientific name. Only live (non-deleted)
   /// projects/sites/records appear. Uses plain HTML tags only — no CSS, no
   /// images — because word processors ignore CSS on import.
+  /// Sites grouped by name, then in the project's report order, then by field
+  /// set name so a tied number degrades to alphabetical rather than to whatever
+  /// order the rows happen to arrive in.
+  ///
+  /// A site whose field set is not in the project's roster sorts after every
+  /// numbered one, rather than jumping to the front on a 0.
+  static List<Map<String, dynamic>> sortSitesForReport(
+    List<Map<String, dynamic>> sites,
+    Map<int, int> reportOrders,
+    Map<int, FieldSet> fieldSetsById,
+  ) {
+    int orderOf(Map<String, dynamic> s) =>
+        reportOrders[s['field_set_id'] as int?] ?? _unnumberedReportOrder;
+    String setNameOf(Map<String, dynamic> s) =>
+        (fieldSetsById[s['field_set_id'] as int?]?.name ?? '').toLowerCase();
+    return [...sites]..sort((a, b) {
+        final byName = (a['site_number'] as String? ?? '')
+            .toLowerCase()
+            .compareTo((b['site_number'] as String? ?? '').toLowerCase());
+        if (byName != 0) return byName;
+        final byOrder = orderOf(a).compareTo(orderOf(b));
+        if (byOrder != 0) return byOrder;
+        return setNameOf(a).compareTo(setNameOf(b));
+      });
+  }
+
+  /// "T1" or "T1 — Canopy": the short code disambiguates the several survey
+  /// types recorded under one site name.
+  static String siteHeading(
+      Map<String, dynamic> site, Map<int, FieldSet> fieldSetsById) {
+    final number = site['site_number'] as String? ?? '';
+    final label = fieldSetsById[site['field_set_id'] as int?]?.label.trim();
+    return (label == null || label.isEmpty) ? number : '$number — $label';
+  }
+
   static String buildSpeciesReportHtml({
     required List<Map<String, dynamic>> projects,
     required Map<int, List<Map<String, dynamic>>> plotsByProject,
     required Map<int, List<Map<String, dynamic>>> recordsByPlot,
     required Map<int, List<CustomFieldDef>> defsByFieldSet,
     required DateTime exportedAt,
+    Map<int, FieldSet> fieldSetsById = const {},
+    Map<int, Map<int, int>> reportOrdersByProject = const {},
     String appVersion = '',
     String sourceFile = '',
   }) {
@@ -778,22 +856,24 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.25rem; }
       b.writeln(
           '<h1>${_escapeHtml(proj['project_name'] as String? ?? '')}</h1>');
 
-      final fieldSetId = proj['field_set_id'] as int?;
-      final defs = fieldSetId == null
-          ? const <CustomFieldDef>[]
-          : (defsByFieldSet[fieldSetId] ?? const <CustomFieldDef>[]);
-
-      final sites = (plotsByProject[projectId] ?? const [])
-          .where((s) => s['deleted_at'] == null)
-          .toList()
-        ..sort((a, c) => (a['site_number'] as String? ?? '')
-            .toLowerCase()
-            .compareTo((c['site_number'] as String? ?? '').toLowerCase()));
+      final sites = sortSitesForReport(
+        (plotsByProject[projectId] ?? const [])
+            .where((s) => s['deleted_at'] == null)
+            .toList(),
+        reportOrdersByProject[projectId] ?? const {},
+        fieldSetsById,
+      );
 
       for (final site in sites) {
         final plotId = site['id'] as int;
+        // Columns come from *this site's* field set: the four surveys of one
+        // transect each have their own field list.
+        final siteFieldSetId = site['field_set_id'] as int?;
+        final defs = siteFieldSetId == null
+            ? const <CustomFieldDef>[]
+            : (defsByFieldSet[siteFieldSetId] ?? const <CustomFieldDef>[]);
         b.writeln(
-            '<h2>Site ${_escapeHtml(site['site_number'] as String? ?? '')}</h2>');
+            '<h2>Site ${_escapeHtml(siteHeading(site, fieldSetsById))}</h2>');
 
         final meta = <String>[];
         final surveyor = (site['surveyor'] as String?)?.trim() ?? '';
@@ -851,34 +931,69 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.25rem; }
   }
 
   /// Builds a flat, one-row-per-record `.xlsx` workbook (sheet "Records") for a
-  /// spreadsheet to pivot. Each row repeats its project/site context; the
-  /// project's field-set fields become their own columns. Cells are typed — text
-  /// stays text (so site codes like "001" keep their leading zeros) and the
-  /// coordinates are numbers. Live (non-deleted) records only, ordered by site
-  /// then scientific name. The file is assembled as raw OOXML zipped with the
-  /// `archive` package (an xlsx is just a zip of XML), so no spreadsheet
-  /// dependency is needed.
+  /// spreadsheet to pivot. Each row repeats its project/site context. Cells are
+  /// typed — text stays text (so site codes like "001" keep their leading
+  /// zeros) and the coordinates are numbers. Live (non-deleted) records only,
+  /// ordered by site then scientific name. The file is assembled as raw OOXML
+  /// zipped with the `archive` package (an xlsx is just a zip of XML), so no
+  /// spreadsheet dependency is needed.
+  ///
+  /// Since v17 the sites of one project can carry different field sets, so the
+  /// custom columns are the **union** of every set in use, deduplicated by field
+  /// name and ordered by the project's report order then the field's own
+  /// display order. A row leaves blank any column belonging to a set it was not
+  /// recorded under. One flat sheet is deliberate: it keeps the whole transect
+  /// pivotable in one go — including deriving a cumulative species list for a
+  /// site across all four surveys — which separate sheets per set would break.
   static List<int> buildRecordsXlsx({
     required List<Map<String, dynamic>> projects,
     required Map<int, List<Map<String, dynamic>>> plotsByProject,
     required Map<int, List<Map<String, dynamic>>> recordsByPlot,
     required Map<int, List<CustomFieldDef>> defsByFieldSet,
     required Map<String, Map<String, dynamic>> speciesByFullName,
+    Map<int, FieldSet> fieldSetsById = const {},
+    Map<int, Map<int, int>> reportOrdersByProject = const {},
   }) {
     final liveProjects =
         projects.where((proj) => proj['deleted_at'] == null).toList();
 
-    // The field set comes from the (single) exported project, so the custom
-    // columns are stable for the whole sheet.
-    final fieldSetId = liveProjects.isNotEmpty
-        ? liveProjects.first['field_set_id'] as int?
-        : null;
-    final defs = fieldSetId == null
-        ? const <CustomFieldDef>[]
-        : (defsByFieldSet[fieldSetId] ?? const <CustomFieldDef>[]);
+    // Every field set actually used by a live site, in report order, so the
+    // union's columns arrive grouped by survey rather than interleaved.
+    final usedSetIds = <int>[];
+    for (final proj in liveProjects) {
+      final projectId = proj['id'] as int;
+      final orders = reportOrdersByProject[projectId] ?? const {};
+      final ids = <int>{
+        for (final s in plotsByProject[projectId] ?? const [])
+          if (s['deleted_at'] == null && s['field_set_id'] != null)
+            s['field_set_id'] as int,
+      }.toList()
+        ..sort((a, b) {
+          final byOrder = (orders[a] ?? _unnumberedReportOrder)
+              .compareTo(orders[b] ?? _unnumberedReportOrder);
+          if (byOrder != 0) return byOrder;
+          return (fieldSetsById[a]?.name ?? '')
+              .toLowerCase()
+              .compareTo((fieldSetsById[b]?.name ?? '').toLowerCase());
+        });
+      for (final id in ids) {
+        if (!usedSetIds.contains(id)) usedSetIds.add(id);
+      }
+    }
+
+    // Union of the defs, deduplicated by field name: two sets sharing a
+    // "Quadrat" share one column, which is what makes the sheet pivotable.
+    final defs = <CustomFieldDef>[];
+    final seenFieldNames = <String>{};
+    for (final setId in usedSetIds) {
+      for (final d in defsByFieldSet[setId] ?? const <CustomFieldDef>[]) {
+        if (seenFieldNames.add(d.fieldName)) defs.add(d);
+      }
+    }
 
     final header = <Object?>[
-      'Project', 'Site', 'Surveyor', 'Survey date', 'Latitude', 'Longitude',
+      'Project', 'Site', 'Field set', 'Surveyor', 'Survey date',
+      'Latitude', 'Longitude',
       'Genus', 'Species', 'Scientific name', 'Common name', 'Family',
       'National status', 'State status', 'Weed category',
       'Name confidence', 'Specimen collected', 'Notes', 'Recorded at',
@@ -892,14 +1007,16 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.25rem; }
     for (final proj in liveProjects) {
       final projectId = proj['id'] as int;
       final projectName = proj['project_name'] as String? ?? '';
-      final sites = (plotsByProject[projectId] ?? const [])
-          .where((s) => s['deleted_at'] == null)
-          .toList()
-        ..sort((a, b) => (a['site_number'] as String? ?? '')
-            .toLowerCase()
-            .compareTo((b['site_number'] as String? ?? '').toLowerCase()));
+      final sites = sortSitesForReport(
+        (plotsByProject[projectId] ?? const [])
+            .where((s) => s['deleted_at'] == null)
+            .toList(),
+        reportOrdersByProject[projectId] ?? const {},
+        fieldSetsById,
+      );
       for (final site in sites) {
         final plotId = site['id'] as int;
+        final siteSet = fieldSetsById[site['field_set_id'] as int?];
         final records = (recordsByPlot[plotId] ?? const [])
             .where((r) => r['deleted_at'] == null)
             .toList()
@@ -913,7 +1030,10 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.25rem; }
               _parseCustomValues(rec['custom_values_json'] as String?);
           final cells = <Object?>[
             projectName,
+            // Site stays the plain recorded value — the survey type is its own
+            // column, so the sheet can group by either.
             site['site_number'] as String? ?? '',
+            siteSet?.name ?? '',
             site['surveyor'] as String? ?? '',
             site['survey_date'] as String? ?? '',
             _round6(site['latitude'] as num?),

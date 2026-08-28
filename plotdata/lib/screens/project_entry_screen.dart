@@ -6,6 +6,7 @@ import '../models/project.dart';
 import '../providers/database_provider.dart';
 import '../screen_accents.dart';
 import '../repositories/field_set_repository.dart';
+import '../repositories/project_field_set_repository.dart';
 import '../repositories/project_repository.dart';
 import '../repositories/species_repository.dart';
 
@@ -29,6 +30,15 @@ class _ProjectEntryScreenState extends ConsumerState<ProjectEntryScreen> {
   int? _selectedSpeciesListId;
   bool _isSaving = false;
 
+  /// Report order per field set id — the project's roster, held here and
+  /// written on save so a brand-new project (which has no id yet) can have its
+  /// roster set in the same pass as the rest of its details. A set absent from
+  /// this map is not offered at site level.
+  final Map<int, int> _rosterOrders = {};
+
+  /// One number box per field set, keyed by set id.
+  final Map<int, TextEditingController> _orderControllers = {};
+
   static const _systems = ['SMASH', 'FieldMaps', 'Other'];
 
   bool get _canSave => _nameController.text.trim().isNotEmpty && !_isSaving;
@@ -41,12 +51,77 @@ class _ProjectEntryScreenState extends ConsumerState<ProjectEntryScreen> {
     _loadNamedLists();
     if (widget.projectId != null) {
       _loadProject();
+      _loadRoster();
     }
   }
 
   Future<void> _loadFieldSets() async {
     final sets = await FieldSetRepository.instance.getFieldSets();
-    if (mounted) setState(() => _fieldSets = sets);
+    if (!mounted) return;
+    setState(() {
+      _fieldSets = sets;
+      for (final s in sets) {
+        _orderControllers.putIfAbsent(
+          s.id!,
+          () => TextEditingController(
+              text: _rosterOrders[s.id!]?.toString() ?? ''),
+        );
+      }
+    });
+  }
+
+  /// Loads the saved roster for an existing project and seeds the number boxes.
+  Future<void> _loadRoster() async {
+    final roster =
+        await ProjectFieldSetRepository.instance.getRoster(widget.projectId!);
+    if (!mounted) return;
+    setState(() {
+      _rosterOrders
+        ..clear()
+        ..addEntries(roster.map((r) => MapEntry(r.fieldSetId, r.reportOrder)));
+      for (final entry in _rosterOrders.entries) {
+        final c = _orderControllers[entry.key];
+        if (c != null) {
+          c.text = entry.value.toString();
+        } else {
+          _orderControllers[entry.key] =
+              TextEditingController(text: entry.value.toString());
+        }
+      }
+    });
+  }
+
+  /// Applies the number typed into a set's box. A blank or unparseable box
+  /// removes the set from the roster — the presence of a number *is* the
+  /// switch.
+  void _setRosterOrder(int fieldSetId, String raw) {
+    final n = int.tryParse(raw.trim());
+    setState(() {
+      if (n == null || n < 1) {
+        _rosterOrders.remove(fieldSetId);
+      } else {
+        _rosterOrders[fieldSetId] = n;
+      }
+    });
+  }
+
+  /// Keeps the project's default field set inside a roster that is already in
+  /// use, so a site created before the numbering is finished cannot end up on a
+  /// set the picker will not offer.
+  ///
+  /// Deliberately does nothing when the roster is empty: an empty roster is the
+  /// pre-v17 behaviour, and silently creating a one-entry roster would switch
+  /// the site picker on for every project the moment someone opened its
+  /// details.
+  void _syncDefaultIntoRoster() {
+    final id = _selectedFieldSetId;
+    if (id == null || _rosterOrders.isEmpty) return;
+    if (_rosterOrders.containsKey(id)) return;
+    final n = ProjectFieldSetRepository.lowestFreeOrder(_rosterOrders.values);
+    setState(() {
+      _rosterOrders[id] = n;
+      _orderControllers[id]?.text = n.toString();
+    });
   }
 
   Future<void> _loadNamedLists() async {
@@ -107,6 +182,18 @@ class _ProjectEntryScreenState extends ConsumerState<ProjectEntryScreen> {
         await ProjectRepository.instance.updateProject(project);
         savedId = widget.projectId!;
       }
+
+      // Written after the project, so a brand-new project has an id to hang the
+      // roster off. Only live sets are persisted — a set soft-deleted while this
+      // form was open would otherwise leave a dangling roster row.
+      final liveIds = _fieldSets.map((s) => s.id).whereType<int>().toSet();
+      await ProjectFieldSetRepository.instance.saveRoster(
+        savedId,
+        {
+          for (final e in _rosterOrders.entries)
+            if (liveIds.contains(e.key)) e.key: e.value,
+        },
+      );
 
       ref.read(currentProjectProvider.notifier).state = savedId;
       ref.invalidate(customFieldDefsForProjectProvider(savedId));
@@ -181,7 +268,92 @@ class _ProjectEntryScreenState extends ConsumerState<ProjectEntryScreen> {
     _nameController.dispose();
     _filenameController.dispose();
     _notesController.dispose();
+    for (final c in _orderControllers.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  /// The per-project field-set roster: every field set on the device with a
+  /// number box beside it. A number means "offer this set when creating a site
+  /// here, at this position in the report"; blank means not offered.
+  ///
+  /// This is what keeps a NSW scheme out of a Queensland project — the device's
+  /// field sets are shared, but each project draws from its own subset.
+  Widget _buildRosterSection() {
+    if (_fieldSets.isEmpty) return const SizedBox.shrink();
+
+    // Sets stay in name order while numbers are typed; re-sorting on each
+    // keystroke would move the box out from under the finger.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: 24),
+        Text(
+          'Field sets for this project',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Number the sets that may be chosen when creating a site, in report '
+          'order. Leave blank to keep a set out of this project. No numbers at '
+          'all means every site uses the project field set above.',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        for (final set in _fieldSets)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 56,
+                  child: TextField(
+                    controller: _orderControllers[set.id],
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      contentPadding:
+                          EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                    ),
+                    onChanged: (v) => _setRosterOrder(set.id!, v),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(set.name),
+                      if (set.label != set.name || set.allowRepeats)
+                        Text(
+                          [
+                            if (set.label != set.name) set.label,
+                            if (set.allowRepeats) 'repeats allowed',
+                          ].join(' · '),
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.grey),
+                        ),
+                    ],
+                  ),
+                ),
+                if (set.id == _selectedFieldSetId)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 8),
+                    child: Chip(
+                      label: Text('default', style: TextStyle(fontSize: 11)),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 
   @override
@@ -276,7 +448,10 @@ class _ProjectEntryScreenState extends ConsumerState<ProjectEntryScreen> {
                       child: Text(s.name),
                     )),
               ],
-              onChanged: (v) => setState(() => _selectedFieldSetId = v),
+              onChanged: (v) {
+                setState(() => _selectedFieldSetId = v);
+                _syncDefaultIntoRoster();
+              },
             ),
             Align(
               alignment: Alignment.centerRight,
@@ -288,6 +463,8 @@ class _ProjectEntryScreenState extends ConsumerState<ProjectEntryScreen> {
                 child: const Text('Manage field sets'),
               ),
             ),
+            const SizedBox(height: 8),
+            _buildRosterSection(),
             const SizedBox(height: 8),
             // Species list picker
             InkWell(

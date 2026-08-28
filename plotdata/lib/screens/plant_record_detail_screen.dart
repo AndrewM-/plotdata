@@ -82,7 +82,7 @@ class _PlantRecordDetailScreenState
   Future<void> _load() async {
     final results = await Future.wait([
       PlantRecordRepository.instance.getPlantRecordById(widget.recordId),
-      ref.read(customFieldDefsForProjectProvider(widget.projectId).future),
+      ref.read(customFieldDefsForSiteProvider(widget.siteId).future),
       PhotoRepository.instance.getPhotosForRecord(widget.recordId),
       ProjectRepository.instance.getProjectById(widget.projectId),
     ]);

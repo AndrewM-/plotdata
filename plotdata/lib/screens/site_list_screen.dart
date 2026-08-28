@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/database_provider.dart';
 import '../screen_accents.dart';
+import '../site_title.dart';
 import '../repositories/plot_repository.dart';
 import '../repositories/project_repository.dart';
 import '../models/plot.dart';
@@ -188,9 +189,14 @@ class _SiteTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final plot = item.plot;
+    // Several sites in a project can share a site name, one per survey type,
+    // so the field set's short code is what tells them apart in the list.
+    final fieldSet = plot.id == null
+        ? null
+        : ref.watch(fieldSetForSiteProvider(plot.id!)).valueOrNull;
     return ListTile(
       leading: const Icon(Icons.place_outlined, color: kSitesAccent, size: 32),
-      title: Text(plot.siteNumber),
+      title: Text(siteTitle(plot.siteNumber, fieldSet)),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
