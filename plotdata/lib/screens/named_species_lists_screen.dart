@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../repositories/database_helper.dart';
@@ -155,23 +156,45 @@ class _NamedSpeciesListsScreenState extends State<NamedSpeciesListsScreen> {
                 return ListTile(
                   title: Text(name),
                   subtitle: Text(subtitle),
-                  trailing: PopupMenuButton<_ListAction>(
-                    onSelected: (action) {
-                      switch (action) {
-                        case _ListAction.rename:
-                          _rename(list);
-                        case _ListAction.delete:
-                          _delete(list);
-                      }
-                    },
-                    itemBuilder: (ctx) => [
-                      const PopupMenuItem(
-                        value: _ListAction.rename,
-                        child: Text('Rename'),
-                      ),
-                      const PopupMenuItem(
-                        value: _ListAction.delete,
-                        child: Text('Delete'),
+                  // Tap opens the list so its contents can be checked before it
+                  // is trusted — a mis-imported list is otherwise invisible.
+                  onTap: () async {
+                    await context.push('/species-lists/${list['id']}');
+                    if (mounted) await _loadLists();
+                  },
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.chevron_right, color: Colors.grey),
+                      PopupMenuButton<_ListAction>(
+                        onSelected: (action) {
+                          switch (action) {
+                            case _ListAction.view:
+                              context
+                                  .push('/species-lists/${list['id']}')
+                                  .then((_) {
+                                if (mounted) _loadLists();
+                              });
+                            case _ListAction.rename:
+                              _rename(list);
+                            case _ListAction.delete:
+                              _delete(list);
+                          }
+                        },
+                        itemBuilder: (ctx) => [
+                          const PopupMenuItem(
+                            value: _ListAction.view,
+                            child: Text('View species'),
+                          ),
+                          const PopupMenuItem(
+                            value: _ListAction.rename,
+                            child: Text('Rename'),
+                          ),
+                          const PopupMenuItem(
+                            value: _ListAction.delete,
+                            child: Text('Delete'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -182,4 +205,4 @@ class _NamedSpeciesListsScreenState extends State<NamedSpeciesListsScreen> {
   }
 }
 
-enum _ListAction { rename, delete }
+enum _ListAction { view, rename, delete }

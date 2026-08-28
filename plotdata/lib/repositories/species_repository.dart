@@ -58,6 +58,24 @@ ORDER BY sl.name ASC
 ''');
   }
 
+  /// Every species row belonging to named list [id], A→Z by scientific name.
+  ///
+  /// For the list viewer, so a surveyor can confirm what a list actually
+  /// contains before assigning it to a project — the app previously offered no
+  /// way to look inside an imported list at all. Only the columns the viewer
+  /// shows are selected, which keeps even a 9000-row list cheap to hold in
+  /// memory and filter without paging.
+  Future<List<Map<String, dynamic>>> getSpeciesForList(int listId) async {
+    final db = await DatabaseHelper.instance.database;
+    return db.rawQuery('''
+SELECT id, full_name, genus, species_epithet, common_name, family,
+       establishment_means, weed_category, national_status, state_status
+FROM sc_species_list
+WHERE list_id = ?
+ORDER BY full_name COLLATE NOCASE ASC
+''', [listId]);
+  }
+
   /// Returns the name of the live named list with [id], or null if it does
   /// not exist or is soft-deleted.
   Future<String?> getNamedListName(int id) async {

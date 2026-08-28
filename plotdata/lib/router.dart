@@ -17,6 +17,7 @@ import 'screens/site_photos_screen.dart';
 import 'screens/species_import_screen.dart';
 import 'screens/field_set_management_screen.dart';
 import 'screens/named_species_lists_screen.dart';
+import 'screens/species_list_view_screen.dart';
 import 'screens/name_confidence_options_screen.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey =
@@ -77,6 +78,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/species-lists',
         builder: (context, state) => const NamedSpeciesListsScreen(),
+      ),
+      GoRoute(
+        path: '/species-lists/:id',
+        builder: (context, state) => SpeciesListViewScreen(
+          listId: int.parse(state.pathParameters['id']!),
+        ),
       ),
       GoRoute(
         path: '/field-sets',
