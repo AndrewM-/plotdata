@@ -106,4 +106,68 @@ void main() {
         .firstWhere((d) => d.fieldName == 'cover');
     expect(cover.defaultValue, isNull);
   });
+
+  group('v17 set attributes', () {
+    test('default to unset on a newly created set', () async {
+      final set = (await FieldSetRepository.instance.getFieldSets())
+          .firstWhere((s) => s.id == setId);
+      expect(set.shortCode, isNull);
+      expect(set.allowRepeats, isFalse);
+      // With no short code, the label falls back to the full name.
+      expect(set.label, 'NSW BAM');
+    });
+
+    test('updateFieldSetAttributes persists both, and blanks the code to null',
+        () async {
+      await FieldSetRepository.instance.updateFieldSetAttributes(
+        setId,
+        shortCode: '  Density  ',
+        allowRepeats: true,
+      );
+      var set = (await FieldSetRepository.instance.getFieldSets())
+          .firstWhere((s) => s.id == setId);
+      expect(set.shortCode, 'Density');
+      expect(set.allowRepeats, isTrue);
+      expect(set.label, 'Density');
+
+      // A whitespace-only code clears back to null rather than storing ''.
+      await FieldSetRepository.instance.updateFieldSetAttributes(
+        setId,
+        shortCode: '   ',
+        allowRepeats: false,
+      );
+      set = (await FieldSetRepository.instance.getFieldSets())
+          .firstWhere((s) => s.id == setId);
+      expect(set.shortCode, isNull);
+      expect(set.allowRepeats, isFalse);
+      expect(set.label, 'NSW BAM');
+    });
+
+    test('carry_forward persists through add and update', () async {
+      await FieldSetRepository.instance.addFieldDef(
+        fieldSetId: setId,
+        fieldName: 'quadrat',
+        fieldLabel: 'Quadrat',
+        fieldType: 'integer',
+        isMandatory: false,
+        displayOrder: 1,
+        carryForward: true,
+      );
+      var quadrat = (await FieldSetRepository.instance.getDefsForFieldSet(setId))
+          .firstWhere((d) => d.fieldName == 'quadrat');
+      expect(quadrat.carryForward, isTrue);
+
+      await FieldSetRepository.instance.updateFieldDef(
+        defId: quadrat.id!,
+        fieldLabel: 'Quadrat',
+        fieldType: 'integer',
+        comboItems: null,
+        isMandatory: false,
+        carryForward: false,
+      );
+      quadrat = (await FieldSetRepository.instance.getDefsForFieldSet(setId))
+          .firstWhere((d) => d.fieldName == 'quadrat');
+      expect(quadrat.carryForward, isFalse);
+    });
+  });
 }

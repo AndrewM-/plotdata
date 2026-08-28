@@ -10,12 +10,17 @@ class ParsedFieldDef {
   final List<String>? items;
   final String? defaultValue;
 
+  /// Seeds from the previous record in the same site rather than from
+  /// [defaultValue] — see [CustomFieldDef.carryForward].
+  final bool carryForward;
+
   const ParsedFieldDef({
     required this.label,
     required this.type,
     required this.mandatory,
     this.items,
     this.defaultValue,
+    this.carryForward = false,
   });
 
   /// The slug used as the storage key (`field_name`) for this field.
@@ -27,7 +32,19 @@ class ParsedFieldSet {
   final String name;
   final List<ParsedFieldDef> fields;
 
-  const ParsedFieldSet({required this.name, required this.fields});
+  /// Short label for site titles and report headings — see [FieldSet.shortCode].
+  final String? shortCode;
+
+  /// Lets one species be recorded repeatedly in a site — see
+  /// [FieldSet.allowRepeats].
+  final bool allowRepeats;
+
+  const ParsedFieldSet({
+    required this.name,
+    required this.fields,
+    this.shortCode,
+    this.allowRepeats = false,
+  });
 }
 
 /// Pure (device-independent) parsing/building of the field-set lookup JSON
@@ -112,6 +129,13 @@ class FieldSetLookupService {
       }
       final defaultValue = (rawDefault as String?)?.trim();
 
+      final rawCarry = raw['carryForward'];
+      if (rawCarry != null && rawCarry is! bool) {
+        throw FormatException(
+            'Field "$label" has a non-boolean "carryForward".');
+      }
+      final carryForward = rawCarry as bool? ?? false;
+
       List<String>? items;
       if (type == 'combo') {
         final rawItems = raw['items'];
@@ -139,15 +163,39 @@ class FieldSetLookupService {
         mandatory: mandatory,
         items: items,
         defaultValue: (defaultValue?.isEmpty ?? true) ? null : defaultValue,
+        carryForward: carryForward,
       ));
     }
 
-    return ParsedFieldSet(name: name.trim(), fields: fields);
+    // Set-level attributes, both optional so lookup files written before v17
+    // still import unchanged.
+    final rawShortCode = decoded['shortCode'];
+    if (rawShortCode != null && rawShortCode is! String) {
+      throw const FormatException('"shortCode" must be a string.');
+    }
+    final shortCode = (rawShortCode as String?)?.trim();
+
+    final rawAllowRepeats = decoded['allowRepeats'];
+    if (rawAllowRepeats != null && rawAllowRepeats is! bool) {
+      throw const FormatException('"allowRepeats" must be true or false.');
+    }
+
+    return ParsedFieldSet(
+      name: name.trim(),
+      fields: fields,
+      shortCode: (shortCode?.isEmpty ?? true) ? null : shortCode,
+      allowRepeats: rawAllowRepeats as bool? ?? false,
+    );
   }
 
   /// Builds the lookup JSON (pretty-printed) for an existing set's defs, so a
   /// set built in one `.scdb` can be exported and re-imported elsewhere.
-  static String buildFieldSetJson(String name, List<CustomFieldDef> defs) {
+  static String buildFieldSetJson(
+    String name,
+    List<CustomFieldDef> defs, {
+    String? shortCode,
+    bool allowRepeats = false,
+  }) {
     final fields = defs
         .map((d) => {
               'label': d.fieldLabel,
@@ -156,9 +204,16 @@ class FieldSetLookupService {
               if (d.fieldType == 'combo')
                 'items': d.comboItems ?? const <String>[],
               if ((d.defaultValue ?? '').isNotEmpty) 'default': d.defaultValue,
+              if (d.carryForward) 'carryForward': true,
             })
         .toList();
-    return const JsonEncoder.withIndent('  ')
-        .convert({'name': name, 'fields': fields});
+    // Defaults are omitted rather than written as null/false, so a set that
+    // uses none of the v17 attributes still exports the pre-v17 shape.
+    return const JsonEncoder.withIndent('  ').convert({
+      'name': name,
+      if ((shortCode ?? '').trim().isNotEmpty) 'shortCode': shortCode!.trim(),
+      if (allowRepeats) 'allowRepeats': true,
+      'fields': fields,
+    });
   }
 }

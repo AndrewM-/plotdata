@@ -45,6 +45,33 @@ class FieldSetRepository {
     DatabaseChangeNotifier.instance.notify();
   }
 
+  /// Updates the v17 set-level attributes. [shortCode] is stored null when
+  /// blank, so [FieldSet.label] falls back to the full name.
+  Future<void> updateFieldSetAttributes(
+    int id, {
+    required String? shortCode,
+    required bool allowRepeats,
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+    final trimmed = shortCode?.trim();
+    try {
+      await db.update(
+        'sc_field_sets',
+        {
+          'short_code': (trimmed?.isEmpty ?? true) ? null : trimmed,
+          'allow_repeats': allowRepeats ? 1 : 0,
+        },
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [id],
+      );
+    } on DatabaseException catch (e, st) {
+      await CrashLogService.instance
+          .logError('updateFieldSetAttributes', e, st);
+      throw DatabaseWriteException(e.toString());
+    }
+    DatabaseChangeNotifier.instance.notify();
+  }
+
   Future<void> deleteFieldSet(int id) async {
     final db = await DatabaseHelper.instance.database;
     final now = DateTime.now().toUtc().toIso8601String();
@@ -78,6 +105,7 @@ class FieldSetRepository {
     required bool isMandatory,
     required int displayOrder,
     String? defaultValue,
+    bool carryForward = false,
   }) async {
     final db = await DatabaseHelper.instance.database;
     try {
@@ -90,6 +118,7 @@ class FieldSetRepository {
         'is_mandatory': isMandatory ? 1 : 0,
         'display_order': displayOrder,
         'default_value': defaultValue,
+        'carry_forward': carryForward ? 1 : 0,
       });
     } on DatabaseException catch (e, st) {
       await CrashLogService.instance.logError('addFieldDef', e, st);
@@ -125,6 +154,7 @@ class FieldSetRepository {
             'is_mandatory': f.mandatory ? 1 : 0,
             'display_order': i,
             'default_value': f.defaultValue,
+            'carry_forward': f.carryForward ? 1 : 0,
           });
         }
       });
@@ -148,6 +178,7 @@ class FieldSetRepository {
     List<String>? comboItems,
     required bool isMandatory,
     String? defaultValue,
+    bool carryForward = false,
   }) async {
     final db = await DatabaseHelper.instance.database;
     try {
@@ -159,6 +190,7 @@ class FieldSetRepository {
           'combo_items': comboItems != null ? jsonEncode(comboItems) : null,
           'is_mandatory': isMandatory ? 1 : 0,
           'default_value': defaultValue,
+          'carry_forward': carryForward ? 1 : 0,
         },
         where: 'id = ? AND deleted_at IS NULL',
         whereArgs: [defId],

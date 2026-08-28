@@ -149,15 +149,20 @@ class _FieldSetManagementScreenState extends State<FieldSetManagementScreen> {
         if (action == _ClashAction.replace) {
           await FieldSetRepository.instance
               .replaceFieldSetDefs(existing.first.id!, parsed.fields);
+          await FieldSetRepository.instance.updateFieldSetAttributes(
+            existing.first.id!,
+            shortCode: parsed.shortCode,
+            allowRepeats: parsed.allowRepeats,
+          );
         } else {
           if (!mounted) return;
           final newName = await _nameDialog(context,
               title: 'New name for imported set', initial: '${parsed.name} 2');
           if (newName == null || newName.isEmpty) return;
-          await _createSetFromParsed(newName, parsed.fields);
+          await _createSetFromParsed(newName, parsed);
         }
       } else {
-        await _createSetFromParsed(parsed.name, parsed.fields);
+        await _createSetFromParsed(parsed.name, parsed);
       }
     } on DatabaseWriteException catch (e) {
       _snack(e.toString());
@@ -167,11 +172,12 @@ class _FieldSetManagementScreenState extends State<FieldSetManagementScreen> {
     _snack('Imported "${parsed.name}" (${parsed.fields.length} fields)');
   }
 
-  Future<void> _createSetFromParsed(
-      String name, List<ParsedFieldDef> fields) async {
+  /// Creates a set from [parsed] under [name] — which may differ from
+  /// `parsed.name` when the user renamed it to dodge a clash.
+  Future<void> _createSetFromParsed(String name, ParsedFieldSet parsed) async {
     final setId = await FieldSetRepository.instance.createFieldSet(name);
-    for (var i = 0; i < fields.length; i++) {
-      final f = fields[i];
+    for (var i = 0; i < parsed.fields.length; i++) {
+      final f = parsed.fields[i];
       await FieldSetRepository.instance.addFieldDef(
         fieldSetId: setId,
         fieldName: f.fieldName,
@@ -181,6 +187,14 @@ class _FieldSetManagementScreenState extends State<FieldSetManagementScreen> {
         isMandatory: f.mandatory,
         displayOrder: i,
         defaultValue: f.defaultValue,
+        carryForward: f.carryForward,
+      );
+    }
+    if (parsed.shortCode != null || parsed.allowRepeats) {
+      await FieldSetRepository.instance.updateFieldSetAttributes(
+        setId,
+        shortCode: parsed.shortCode,
+        allowRepeats: parsed.allowRepeats,
       );
     }
   }
@@ -252,8 +266,16 @@ class _FieldSetManagementScreenState extends State<FieldSetManagementScreen> {
                   itemCount: _sets.length,
                   itemBuilder: (context, i) {
                     final set = _sets[i];
+                    final notes = [
+                      if ((set.shortCode ?? '').isNotEmpty) set.shortCode!,
+                      if (set.allowRepeats) 'repeats allowed',
+                    ];
                     return ListTile(
                       title: Text(set.name),
+                      subtitle: notes.isEmpty
+                          ? null
+                          : Text(notes.join(' · '),
+                              style: const TextStyle(fontSize: 12)),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () async {
                         await context.push('/field-sets/${set.id}');
@@ -300,7 +322,12 @@ class _FieldSetManagementScreenState extends State<FieldSetManagementScreen> {
     try {
       final defs =
           await FieldSetRepository.instance.getDefsForFieldSet(set.id!);
-      final json = FieldSetLookupService.buildFieldSetJson(set.name, defs);
+      final json = FieldSetLookupService.buildFieldSetJson(
+        set.name,
+        defs,
+        shortCode: set.shortCode,
+        allowRepeats: set.allowRepeats,
+      );
       final slug = FieldSetLookupService.slugifyFieldName(set.name);
       final fileName = '${slug.isEmpty ? 'field_set' : slug}.json';
       await Directory(_lookupsDir).create(recursive: true);
@@ -362,6 +389,7 @@ class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
         isMandatory: result.isMandatory,
         displayOrder: _defs.length,
         defaultValue: result.defaultValue,
+        carryForward: result.carryForward,
       );
       _load();
     } on DatabaseWriteException catch (e) {
@@ -389,6 +417,33 @@ class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
         comboItems: result.comboItems,
         isMandatory: result.isMandatory,
         defaultValue: result.defaultValue,
+        carryForward: result.carryForward,
+      );
+      _load();
+    } on DatabaseWriteException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  /// Edits the set-level attributes introduced with site-level field sets: the
+  /// short code used where the full name will not fit, and whether one species
+  /// may be recorded repeatedly in a site.
+  Future<void> _editSetOptions() async {
+    final set = _fieldSet;
+    if (set == null) return;
+    final result = await showDialog<_SetOptions>(
+      context: context,
+      builder: (ctx) => _SetOptionsDialog(set: set),
+    );
+    if (result == null) return;
+    try {
+      await FieldSetRepository.instance.updateFieldSetAttributes(
+        set.id!,
+        shortCode: result.shortCode,
+        allowRepeats: result.allowRepeats,
       );
       _load();
     } on DatabaseWriteException catch (e) {
@@ -430,6 +485,11 @@ class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
         leading: BackButton(onPressed: () => context.pop()),
         actions: [
           IconButton(
+            icon: const Icon(Icons.tune),
+            tooltip: 'Set options',
+            onPressed: _fieldSet == null ? null : _editSetOptions,
+          ),
+          IconButton(
             icon: const Icon(Icons.add),
             tooltip: 'Add field',
             onPressed: _addDef,
@@ -453,7 +513,9 @@ class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
                     return ListTile(
                       title: Text(def.fieldLabel),
                       subtitle: Text(
-                        '${def.fieldType}${def.isMandatory ? ' · required' : ''}',
+                        '${def.fieldType}'
+                        '${def.isMandatory ? ' · required' : ''}'
+                        '${def.carryForward ? ' · carries forward' : ''}',
                         style: const TextStyle(fontSize: 12),
                       ),
                       onTap: () => _editDef(def),
@@ -470,6 +532,99 @@ class _FieldSetDetailScreenState extends State<FieldSetDetailScreen> {
   }
 }
 
+// ── Set options dialog ────────────────────────────────────────────────────────
+
+class _SetOptions {
+  final String? shortCode;
+  final bool allowRepeats;
+
+  const _SetOptions({this.shortCode, required this.allowRepeats});
+}
+
+/// Edits the two set-level attributes that govern how a set behaves once it is
+/// attached to a site, rather than what fields it contains.
+class _SetOptionsDialog extends StatefulWidget {
+  final FieldSet set;
+
+  const _SetOptionsDialog({required this.set});
+
+  @override
+  State<_SetOptionsDialog> createState() => _SetOptionsDialogState();
+}
+
+class _SetOptionsDialogState extends State<_SetOptionsDialog> {
+  late final TextEditingController _shortCodeController;
+  late bool _allowRepeats;
+
+  @override
+  void initState() {
+    super.initState();
+    _shortCodeController =
+        TextEditingController(text: widget.set.shortCode ?? '');
+    _allowRepeats = widget.set.allowRepeats;
+  }
+
+  @override
+  void dispose() {
+    _shortCodeController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Set options'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _shortCodeController,
+              decoration: const InputDecoration(
+                labelText: 'Short code',
+                helperText: 'Shown after the site name, e.g. "Canopy". '
+                    'Blank uses the full name.',
+                helperMaxLines: 2,
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              textCapitalization: TextCapitalization.words,
+              autofocus: true,
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              value: _allowRepeats,
+              onChanged: (v) => setState(() => _allowRepeats = v ?? false),
+              title: const Text('Allow repeat records'),
+              subtitle: const Text(
+                'For surveys that record individual trees, where one species '
+                'legitimately appears many times in a site.',
+                style: TextStyle(fontSize: 12),
+              ),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_SetOptions(
+            shortCode: _shortCodeController.text.trim(),
+            allowRepeats: _allowRepeats,
+          )),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
 // ── Add field def dialog ──────────────────────────────────────────────────────
 
 class _FieldDefInput {
@@ -479,6 +634,7 @@ class _FieldDefInput {
   final List<String>? comboItems;
   final bool isMandatory;
   final String? defaultValue;
+  final bool carryForward;
 
   const _FieldDefInput({
     required this.fieldName,
@@ -487,6 +643,7 @@ class _FieldDefInput {
     this.comboItems,
     required this.isMandatory,
     this.defaultValue,
+    this.carryForward = false,
   });
 }
 
@@ -508,6 +665,7 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
   late final TextEditingController _defaultController;
   late String _fieldType;
   late bool _isMandatory;
+  late bool _carryForward;
 
   static const _types = ['text', 'integer', 'double', 'combo'];
 
@@ -528,6 +686,7 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
         TextEditingController(text: existing?.defaultValue ?? '');
     _fieldType = existing?.fieldType ?? 'text';
     _isMandatory = existing?.isMandatory ?? false;
+    _carryForward = existing?.carryForward ?? false;
     _labelController.addListener(() => setState(() {}));
     _comboController.addListener(() => setState(() {}));
   }
@@ -586,10 +745,14 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _defaultController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Default value',
-                helperText: 'Pre-filled on new records only',
-                border: OutlineInputBorder(),
+                // Still meaningful under carry-forward: it seeds the site's
+                // first record, before there is a previous one to copy.
+                helperText: _carryForward
+                    ? 'Seeds the first record in a site'
+                    : 'Pre-filled on new records only',
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -598,6 +761,18 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
               value: _isMandatory,
               onChanged: (v) => setState(() => _isMandatory = v ?? false),
               title: const Text('Required'),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+            CheckboxListTile(
+              value: _carryForward,
+              onChanged: (v) => setState(() => _carryForward = v ?? false),
+              title: const Text('Carry forward'),
+              subtitle: const Text(
+                'Repeats the last record\'s value; skipped in the tab order. '
+                'For a scan or quadrat number entered once per sweep.',
+                style: TextStyle(fontSize: 12),
+              ),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
             ),
@@ -628,6 +803,7 @@ class _AddFieldDefDialogState extends State<_AddFieldDefDialog> {
                     comboItems: comboItems,
                     isMandatory: _isMandatory,
                     defaultValue: defaultValue.isEmpty ? null : defaultValue,
+                    carryForward: _carryForward,
                   ));
                 }
               : null,

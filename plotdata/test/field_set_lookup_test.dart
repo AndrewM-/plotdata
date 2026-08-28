@@ -153,6 +153,103 @@ void main() {
     });
   });
 
+  group('v17 attributes', () {
+    test('parses shortCode, allowRepeats and carryForward', () {
+      const json = '''
+{
+  "name": "Tree density",
+  "shortCode": "Density",
+  "allowRepeats": true,
+  "fields": [
+    {"label": "Quadrat", "type": "integer", "carryForward": true},
+    {"label": "DBH", "type": "double"}
+  ]
+}
+''';
+      final set = FieldSetLookupService.parseFieldSetJson(json);
+      expect(set.shortCode, 'Density');
+      expect(set.allowRepeats, isTrue);
+      expect(set.fields[0].carryForward, isTrue);
+      expect(set.fields[1].carryForward, isFalse);
+    });
+
+    test('a pre-v17 lookup file still parses, with the attributes defaulted',
+        () {
+      final set = FieldSetLookupService.parseFieldSetJson(sample);
+      expect(set.shortCode, isNull);
+      expect(set.allowRepeats, isFalse);
+      expect(set.fields.every((f) => !f.carryForward), isTrue);
+    });
+
+    test('blank shortCode parses as null rather than an empty string', () {
+      const json = '{"name":"S","shortCode":"  ","fields":'
+          '[{"label":"Cover","type":"double"}]}';
+      expect(FieldSetLookupService.parseFieldSetJson(json).shortCode, isNull);
+    });
+
+    test('round-trips through buildFieldSetJson', () {
+      const defs = [
+        CustomFieldDef(
+          fieldName: 'quadrat',
+          fieldLabel: 'Quadrat',
+          fieldType: 'integer',
+          isMandatory: false,
+          displayOrder: 0,
+          carryForward: true,
+        ),
+        CustomFieldDef(
+          fieldName: 'dbh',
+          fieldLabel: 'DBH',
+          fieldType: 'double',
+          isMandatory: false,
+          displayOrder: 1,
+        ),
+      ];
+      final json = FieldSetLookupService.buildFieldSetJson(
+        'Tree density',
+        defs,
+        shortCode: 'Density',
+        allowRepeats: true,
+      );
+      final parsed = FieldSetLookupService.parseFieldSetJson(json);
+      expect(parsed.shortCode, 'Density');
+      expect(parsed.allowRepeats, isTrue);
+      expect(parsed.fields[0].carryForward, isTrue);
+      expect(parsed.fields[1].carryForward, isFalse);
+    });
+
+    test('a set using none of them exports the pre-v17 shape', () {
+      const defs = [
+        CustomFieldDef(
+          fieldName: 'cover',
+          fieldLabel: 'Cover',
+          fieldType: 'double',
+          isMandatory: false,
+          displayOrder: 0,
+        ),
+      ];
+      final json = FieldSetLookupService.buildFieldSetJson('Plain', defs);
+      expect(json, isNot(contains('shortCode')));
+      expect(json, isNot(contains('allowRepeats')));
+      expect(json, isNot(contains('carryForward')));
+    });
+
+    test('rejects non-boolean allowRepeats and carryForward', () {
+      expect(
+        () => FieldSetLookupService.parseFieldSetJson(
+            '{"name":"S","allowRepeats":"yes","fields":'
+            '[{"label":"Cover","type":"double"}]}'),
+        throwsFormatException,
+      );
+      expect(
+        () => FieldSetLookupService.parseFieldSetJson(
+            '{"name":"S","fields":[{"label":"Cover","type":"double",'
+            '"carryForward":1}]}'),
+        throwsFormatException,
+      );
+    });
+  });
+
   group('slugifyFieldName', () {
     test('lowercases, underscores spaces, strips punctuation', () {
       expect(FieldSetLookupService.slugifyFieldName('Cover-abundance'),
